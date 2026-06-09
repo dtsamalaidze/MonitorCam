@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Управление филиалами — NVR Monitor</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background:#0f172a; }
+    .card { background:#1e293b; border:1px solid #334155; border-radius:12px; }
+    input[type=text] { background:#0f172a; border:1px solid #475569; border-radius:6px; color:#f1f5f9; padding:4px 10px; font-size:.85rem; width:100%; }
+    input[type=text]:focus { outline:none; border-color:#6366f1; }
+    ::-webkit-scrollbar{width:5px} ::-webkit-scrollbar-track{background:#1e293b} ::-webkit-scrollbar-thumb{background:#475569;border-radius:3px}
+  </style>
+</head>
+<body class="text-slate-100 min-h-screen p-4 md:p-6">
+
+<div class="max-w-4xl mx-auto">
+
+  <!-- Header -->
+  <div class="flex items-center justify-between mb-6">
+    <div>
+      <h1 class="text-xl font-bold text-white">Управление филиалами</h1>
+      <p class="text-slate-500 text-xs mt-0.5">Настройка названий и мониторинг доступности роутеров</p>
+    </div>
+    <a href="/cameras" class="bg-slate-700 hover:bg-slate-600 text-slate-300 text-xs px-3 py-1.5 rounded-lg transition">Камеры</a>
+    <a href="/" class="bg-slate-700 hover:bg-slate-600 text-slate-300 text-xs px-3 py-1.5 rounded-lg transition">← Дашборд</a>
+  </div>
+
+  <!-- Legend -->
+  <div class="flex items-center gap-5 text-xs text-slate-500 mb-4">
+    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block"></span>Роутер доступен</span>
+    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-red-500 inline-block"></span>Роутер недоступен</span>
+    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-slate-500 inline-block"></span>Не проверялся</span>
+  </div>
+
+  <!-- Table -->
+  <div class="card overflow-hidden">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="text-slate-500 text-xs border-b border-slate-700 bg-slate-800/40">
+          <th class="text-left p-3 pr-4 w-6"></th>
+          <th class="text-left p-3 pr-4">Название</th>
+          <th class="text-left p-3 pr-4">IP роутера</th>
+          <th class="text-center p-3 pr-4">Камер</th>
+          <th class="text-center p-3 pr-4">Онлайн</th>
+          <th class="text-left p-3 pr-4">Пинг</th>
+          <th class="text-left p-3 pr-4">Проверка</th>
+          <th class="p-3 w-24"></th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-800">
+        {% for br in branches %}
+        <tr class="hover:bg-slate-800/30 transition" id="row-{{ br.id }}">
+
+          <!-- Status dot -->
+          <td class="p-3 pr-0">
+            {% if br.is_online is none %}
+              <span class="w-2.5 h-2.5 rounded-full bg-slate-500 block mx-auto"></span>
+            {% elif br.is_online %}
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 block mx-auto" title="{{ br.response_ms }}мс"></span>
+            {% else %}
+              <span class="w-2.5 h-2.5 rounded-full bg-red-500 block mx-auto"></span>
+            {% endif %}
+          </td>
+
+          <!-- Editable name -->
+          <td class="p-3 pr-4">
+            <form method="post" action="/branches/{{ br.id }}/rename"
+                  class="flex items-center gap-2" onsubmit="this.querySelector('button').textContent='✓'">
+              <input type="text" name="name" value="{{ br.name }}" required class="min-w-0 flex-1">
+              <button type="submit"
+                      class="flex-shrink-0 bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-2 py-1 rounded transition">
+                Сохр.
+              </button>
+            </form>
+          </td>
+
+          <!-- Editable router IP -->
+          <td class="p-3 pr-4">
+            <form method="post" action="/branches/{{ br.id }}/router"
+                  class="flex items-center gap-2" onsubmit="this.querySelector('button').textContent='✓'">
+              <input type="text" name="router_ip" value="{{ br.router_ip }}" required
+                     class="min-w-0 flex-1 font-mono text-xs">
+              <button type="submit"
+                      class="flex-shrink-0 bg-slate-600 hover:bg-slate-500 text-white text-xs px-2 py-1 rounded transition">
+                Сохр.
+              </button>
+            </form>
+          </td>
+
+          <td class="p-3 pr-4 text-center text-slate-300">{{ br.cam_total }}</td>
+
+          <td class="p-3 pr-4 text-center">
+            {% if br.cam_total > 0 %}
+              {% set pct = (br.cam_online / br.cam_total * 100) | int %}
+              <span class="{% if pct == 100 %}text-emerald-400{% elif pct >= 50 %}text-amber-400{% else %}text-red-400{% endif %}">
+                {{ br.cam_online }}/{{ br.cam_total }}
+              </span>
+            {% else %}
+              <span class="text-slate-600">—</span>
+            {% endif %}
+          </td>
+
+          <td class="p-3 pr-4 text-xs text-slate-400">
+            {% if br.response_ms %}{{ br.response_ms }} мс{% else %}—{% endif %}
+          </td>
+
+          <td class="p-3 pr-4 text-xs text-slate-500 whitespace-nowrap">{{ br.last_check_str }}</td>
+
+          <td class="p-3">
+            {% if not br.is_online and br.is_online is not none %}
+            <span class="inline-block bg-red-900/50 text-red-400 text-xs px-2 py-0.5 rounded">Недоступен</span>
+            {% endif %}
+          </td>
+
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <p class="text-slate-600 text-xs mt-4 text-center">
+    Роутер проверяется каждые 2 минуты. Название — для отображения в дашборде, не влияет на опрос.
+  </p>
+</div>
+</body>
+</html>

@@ -1,0 +1,38 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 *)",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://localhost:8080/)",
+      "Bash(curl -v http://localhost:8080/)",
+      "Bash(curl -s http://localhost:8080/)",
+      "Bash(curl *)",
+      "Bash(open *)",
+      "Bash(awk '{print \"PID:\",$2}')",
+      "Bash(sed -i '' '/POLL_INTERVAL_SECONDS/d' /Users/dmitriy/PycharmProjects/MonitorCam/config.py)",
+      "Bash(sed -i '' '/imaplib\\\\|email/d' /Users/dmitriy/PycharmProjects/MonitorCam/requirements.txt)",
+      "Bash(awk '{print $2}')",
+      "Bash(ffmpeg -version)",
+      "Bash(brew install *)",
+      "Bash(.venv/bin/uvicorn main:app *)",
+      "Bash(Read *)",
+      "Bash(.venv/bin/python3 *)",
+      "Bash(xargs -I{} ffprobe -v quiet -select_streams v:0 -show_entries stream=codec_name -of default=noprint_wrappers=1 {})",
+      "Bash(ffprobe -v quiet -select_streams v:0 -show_entries stream=codec_name -of default=noprint_wrappers=1 /tmp/nvr_streams/1/index0.ts)",
+      "Bash(docker compose up *)",
+      "Bash(docker compose down *)",
+      "Bash(docker compose restart *)",
+      "Bash(docker compose ps *)",
+      "Bash(docker compose exec *)",
+      "Bash(docker compose *)",
+      "Skill(run)",
+      "Skill(code-review)",
+      "Bash(pip3 show *)",
+      "Bash(pip3 install *)",
+      "Bash(pkill -f \"remote-debugging-port=9222\")",
+      "Bash('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' --headless --disable-gpu --remote-debugging-port=9222 --remote-allow-origins=* --user-data-dir=/tmp/chrome-mcam http://localhost:8080/)",
+      "Bash(gh auth *)",
+      "Bash(git init *)",
+      "Bash(git add *)"
+    ]
+  }
+}

@@ -1,0 +1,295 @@
+{% extends "admin/layout.html" %}
+{% block title %}Уведомления{% endblock %}
+{% block content %}
+
+<style>
+  .sec{background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07);border-radius:14px;overflow:hidden;margin-bottom:0}
+  .sec-head{padding:16px 20px;border-bottom:1px solid rgba(255,255,255,.06);display:flex;align-items:center;justify-content:space-between}
+  .sec-title{font-size:.82rem;font-weight:600;color:#cbd5e1}
+  .sec-body{padding:20px}
+  .field-row{display:grid;grid-template-columns:180px 1fr;align-items:center;gap:12px;margin-bottom:12px}
+  .field-lbl{font-size:.75rem;color:#64748b;text-align:right}
+  .hint{font-size:.68rem;color:#374151;margin-top:3px}
+  .sep{height:1px;background:rgba(255,255,255,.05);margin:16px 0}
+  .toggle-wrap{display:flex;align-items:center;gap:10px}
+  /* toggle switch */
+  .tog{position:relative;display:inline-flex;height:20px;width:36px;flex-shrink:0;cursor:pointer;border-radius:9999px;border:2px solid transparent;transition:background .2s}
+  .tog-on{background:#6366f1}.tog-off{background:#334155}
+  .tog-knob{position:absolute;top:0;left:0;height:16px;width:16px;border-radius:9999px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.4);transition:transform .2s}
+  .tog-knob-on{transform:translateX(16px)}
+  /* radio pills */
+  .radio-pills{display:flex;gap:6px;flex-wrap:wrap}
+  .radio-pills label{display:flex;align-items:center;gap:5px;padding:5px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);cursor:pointer;font-size:.75rem;color:#64748b;transition:all .15s}
+  .radio-pills input[type=radio]{display:none}
+  .radio-pills input[type=radio]:checked + span,.radio-pills label:has(input:checked){background:rgba(99,102,241,.2);border-color:rgba(99,102,241,.4);color:#a5b4fc}
+</style>
+
+<div class="max-w-3xl mx-auto space-y-4">
+
+  <!-- Header -->
+  <div class="flex items-center justify-between">
+    <div>
+      <h1 class="text-xl font-bold text-slate-100">Уведомления</h1>
+      {% if s.last_sent %}
+      <p class="text-xs text-slate-500 mt-1">Последняя отправка: {{ s.last_sent }}</p>
+      {% endif %}
+    </div>
+    <!-- Manual send -->
+    <form method="post" action="/admin/notifications/send"
+          x-data="{loading:false}" @submit="loading=true">
+      <button type="submit" class="btn btn-primary" :disabled="loading">
+        <span x-show="!loading">Отправить сейчас</span>
+        <span x-show="loading" x-cloak>Отправляется…</span>
+      </button>
+    </form>
+  </div>
+
+  <!-- Alerts -->
+  {% if err %}
+  <div style="background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.25);border-radius:12px;padding:12px 16px;color:#fca5a5;font-size:.82rem">
+    <strong>Ошибка:</strong> {{ err }}
+  </div>
+  {% endif %}
+  {% if msg %}
+  {% set mk = msg.split(':')[0] %}
+  {% set mv = msg.split(':')[1] if ':' in msg else '' %}
+  <div style="background:rgba(16,185,129,.1);border:1px solid rgba(16,185,129,.2);border-radius:12px;padding:12px 16px;color:#6ee7b7;font-size:.82rem">
+    {% if mk == 'saved' %}Настройки сохранены.
+    {% elif mk == 'sent' %}Отчёт отправлен в: <strong>{{ mv }}</strong>
+    {% else %}{{ msg }}{% endif %}
+  </div>
+  {% endif %}
+
+  <form method="post" action="/admin/notifications" class="space-y-4"
+        x-data="{
+          tg: {{ 'true' if s.telegram_enabled else 'false' }},
+          em: {{ 'true' if s.email_enabled else 'false' }},
+          sc: {{ 'true' if s.schedule_enabled else 'false' }}
+        }">
+
+    <!-- ── Telegram ──────────────────────────────────────────── -->
+    <div class="sec">
+      <div class="sec-head">
+        <div class="toggle-wrap">
+          <button type="button" @click="tg=!tg"
+            class="tog" :class="tg?'tog-on':'tog-off'">
+            <span class="tog-knob" :class="tg?'tog-knob-on':''"></span>
+          </button>
+          <input type="hidden" name="telegram_enabled" :value="tg?'1':'0'">
+          <span class="sec-title">Telegram</span>
+        </div>
+        <button type="button"
+          x-data="{ok:null,err:'',loading:false}"
+          @click="loading=true; ok=null; err='';
+            fetch('/admin/notifications/test/telegram',{method:'POST'})
+            .then(r=>r.json()).then(d=>{ok=d.ok;err=d.err;loading=false})"
+          class="btn btn-ghost text-xs"
+          :class="ok===true?'!text-emerald-400':ok===false?'!text-red-400':''"
+          :disabled="loading">
+          <span x-show="!loading && ok===null">Тест</span>
+          <span x-show="loading" x-cloak>…</span>
+          <span x-show="ok===true" x-cloak>✓ Отправлено</span>
+          <span x-show="ok===false" x-cloak x-text="'✗ ' + (err||'Ошибка')"></span>
+        </button>
+      </div>
+      <div class="sec-body" :class="tg?'':'opacity-50 pointer-events-none'">
+        <div class="field-row">
+          <div class="field-lbl">Bot Token</div>
+          <div>
+            <input type="password" name="telegram_token"
+                   value="{{ s.telegram_token }}"
+                   placeholder="1234567890:AAF…"
+                   autocomplete="off">
+            <div class="hint">Получить у @BotFather → /newbot</div>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field-lbl">Chat ID(s)</div>
+          <div>
+            <input type="text" name="telegram_chat_ids"
+                   value="{{ s.telegram_chat_ids }}"
+                   placeholder="-1001234567890, 987654321">
+            <div class="hint">Один или несколько через запятую. Узнать ID: @userinfobot</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Email ─────────────────────────────────────────────── -->
+    <div class="sec">
+      <div class="sec-head">
+        <div class="toggle-wrap">
+          <button type="button" @click="em=!em"
+            class="tog" :class="em?'tog-on':'tog-off'">
+            <span class="tog-knob" :class="em?'tog-knob-on':''"></span>
+          </button>
+          <input type="hidden" name="email_enabled" :value="em?'1':'0'">
+          <span class="sec-title">Email (SMTP)</span>
+        </div>
+        <button type="button"
+          x-data="{ok:null,err:'',loading:false}"
+          @click="loading=true; ok=null; err='';
+            fetch('/admin/notifications/test/email',{method:'POST'})
+            .then(r=>r.json()).then(d=>{ok=d.ok;err=d.err;loading=false})"
+          class="btn btn-ghost text-xs"
+          :class="ok===true?'!text-emerald-400':ok===false?'!text-red-400':''"
+          :disabled="loading">
+          <span x-show="!loading && ok===null">Тест</span>
+          <span x-show="loading" x-cloak>…</span>
+          <span x-show="ok===true" x-cloak>✓ Отправлено</span>
+          <span x-show="ok===false" x-cloak x-text="'✗ ' + (err||'Ошибка')"></span>
+        </button>
+      </div>
+      <div class="sec-body space-y-0" :class="em?'':'opacity-50 pointer-events-none'">
+        <div class="field-row">
+          <div class="field-lbl">SMTP хост</div>
+          <input type="text" name="smtp_host"
+                 value="{{ s.smtp_host }}"
+                 placeholder="smtp.gmail.com">
+        </div>
+        <div class="field-row">
+          <div class="field-lbl">Порт</div>
+          <div class="flex items-center gap-4">
+            <input type="number" name="smtp_port"
+                   value="{{ s.smtp_port }}"
+                   style="width:100px">
+            <label class="flex items-center gap-2 cursor-pointer text-xs text-slate-400">
+              <input type="checkbox" name="smtp_tls" value="1"
+                     {% if s.smtp_tls %}checked{% endif %}
+                     class="rounded" style="width:auto">
+              STARTTLS
+            </label>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field-lbl">Логин</div>
+          <input type="text" name="smtp_user"
+                 value="{{ s.smtp_user }}"
+                 placeholder="user@gmail.com"
+                 autocomplete="off">
+        </div>
+        <div class="field-row">
+          <div class="field-lbl">Пароль</div>
+          <div>
+            <input type="password" name="smtp_password"
+                   placeholder="{% if s.smtp_password %}••••••••{% else %}пароль / app password{% endif %}"
+                   autocomplete="new-password">
+            {% if s.smtp_password %}
+            <div class="hint">Пароль сохранён. Оставьте пустым чтобы не менять.</div>
+            {% endif %}
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field-lbl">От кого</div>
+          <input type="email" name="smtp_from"
+                 value="{{ s.smtp_from }}"
+                 placeholder="noreply@company.com">
+        </div>
+        <div class="field-row">
+          <div class="field-lbl">Кому</div>
+          <div>
+            <input type="text" name="smtp_to"
+                   value="{{ s.smtp_to }}"
+                   placeholder="admin@company.com, team@company.com">
+            <div class="hint">Один или несколько адресов через запятую</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Schedule ──────────────────────────────────────────── -->
+    <div class="sec">
+      <div class="sec-head">
+        <div class="toggle-wrap">
+          <button type="button" @click="sc=!sc"
+            class="tog" :class="sc?'tog-on':'tog-off'">
+            <span class="tog-knob" :class="sc?'tog-knob-on':''"></span>
+          </button>
+          <input type="hidden" name="schedule_enabled" :value="sc?'1':'0'">
+          <span class="sec-title">Расписание рассылки</span>
+        </div>
+        {% if s.last_sent %}
+        <span class="text-xs text-slate-500">последняя: {{ s.last_sent }}</span>
+        {% endif %}
+      </div>
+      <div class="sec-body" :class="sc?'':'opacity-50 pointer-events-none'">
+        <div class="field-row">
+          <div class="field-lbl">Раз в день</div>
+          <div class="radio-pills">
+            {% for n, lbl in [('1','1×'), ('2','2×'), ('3','3×'), ('4','4×'), ('6','6×'), ('8','8×'), ('12','12×')] %}
+            <label>
+              <input type="radio" name="schedule_times" value="{{ n }}"
+                     {% if s.schedule_times == n %}checked{% endif %}>
+              <span>{{ lbl }}</span>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field-lbl">Первая отправка</div>
+          <div class="flex items-center gap-2">
+            <select name="schedule_start_hour" style="width:100px">
+              {% for h in range(24) %}
+              <option value="{{ h }}" {% if s.schedule_start_hour == h|string %}selected{% endif %}>
+                {{ "%02d:00"|format(h) }} MSK
+              </option>
+              {% endfor %}
+            </select>
+            <span class="text-xs text-slate-500">последующие — равномерно в течение дня</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Report content ────────────────────────────────────── -->
+    <div class="sec">
+      <div class="sec-head">
+        <span class="sec-title">Содержимое отчёта</span>
+      </div>
+      <div class="sec-body space-y-4">
+        <div class="field-row">
+          <div class="field-lbl">Включить</div>
+          <div class="radio-pills">
+            <label>
+              <input type="radio" name="scope" value="both"
+                     {% if s.scope == 'both' %}checked{% endif %}>
+              <span>Камеры и роутеры</span>
+            </label>
+            <label>
+              <input type="radio" name="scope" value="cameras"
+                     {% if s.scope == 'cameras' %}checked{% endif %}>
+              <span>Только камеры</span>
+            </label>
+            <label>
+              <input type="radio" name="scope" value="routers"
+                     {% if s.scope == 'routers' %}checked{% endif %}>
+              <span>Только роутеры</span>
+            </label>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field-lbl">Отображать</div>
+          <div class="radio-pills">
+            <label>
+              <input type="radio" name="report_filter" value="offline"
+                     {% if s.report_filter == 'offline' %}checked{% endif %}>
+              <span>Только оффлайн</span>
+            </label>
+            <label>
+              <input type="radio" name="report_filter" value="all"
+                     {% if s.report_filter == 'all' %}checked{% endif %}>
+              <span>Все устройства</span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Save -->
+    <div class="flex justify-end">
+      <button type="submit" class="btn btn-primary px-8">Сохранить настройки</button>
+    </div>
+
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,204 @@
+{% extends "admin/layout.html" %}
+{% block title %}Роутеры{% endblock %}
+{% block content %}
+<div x-data="rtrFilter()" class="max-w-5xl mx-auto">
+
+  <div class="flex items-center justify-between mb-4">
+    <div>
+      <h1 class="text-xl font-bold text-white">Роутеры</h1>
+      <p class="text-slate-500 text-xs mt-0.5">Мониторинг доступности по ICMP</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <span class="text-slate-400 text-sm"><span x-text="visible"></span> / {{ routers|length }}</span>
+      <a href="/export/routers.xlsx" class="btn btn-ghost py-1 px-2.5 text-xs">⬇ Excel</a>
+      {% if request.state.user.role == 'admin' %}
+      <button @click="modal=true; editId=null; editData={}" class="btn btn-primary">+ Добавить</button>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Import suggestions -->
+  {% if suggest and request.state.user.role == 'admin' %}
+  <div class="card p-4 mb-4" style="background:#1c1a0e;border-color:#92400e80;">
+    <div class="flex items-start gap-3">
+      <span class="text-amber-400 text-lg flex-shrink-0 mt-0.5">⚠</span>
+      <div class="flex-1">
+        <div class="text-amber-300 text-sm font-medium mb-3">Обнаружено {{ suggest|length }} IP из камер — импортировать?</div>
+        <form method="post" action="/admin/routers/import" class="space-y-3">
+          <div class="flex flex-wrap gap-3">
+            {% for ip in suggest %}
+            <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+              <input type="checkbox" name="ips" value="{{ ip }}" checked style="width:14px;height:14px;flex-shrink:0">
+              <span class="font-mono">{{ ip }}</span>
+            </label>
+            {% endfor %}
+          </div>
+          <button type="submit" class="btn btn-primary">Импортировать выбранные</button>
+        </form>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Filters -->
+  <div class="card px-4 py-3 mb-4 flex flex-wrap items-center gap-3">
+
+    <!-- Search -->
+    <div class="flex items-center gap-2 flex-1 min-w-48">
+      <svg class="w-3.5 h-3.5 text-slate-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z"/></svg>
+      <input x-model="search" type="text" placeholder="IP, описание, филиал…"
+             class="bg-transparent outline-none text-xs placeholder-slate-600 flex-1" style="border:none;padding:0">
+      <button x-show="search" @click="search=''" class="text-slate-500 hover:text-slate-300 text-xs">✕</button>
+    </div>
+
+    <div class="h-4 w-px bg-slate-700 hidden sm:block"></div>
+
+    <!-- Status -->
+    <div class="flex items-center gap-1 text-xs">
+      <span class="text-slate-500 mr-0.5">Статус:</span>
+      <button @click="status='all'"      :class="status==='all'      ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Все</button>
+      <button @click="status='online'"   :class="status==='online'   ? 'bg-emerald-700 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Доступен</button>
+      <button @click="status='offline'"  :class="status==='offline'  ? 'bg-red-700 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Недоступен</button>
+      <button @click="status='unknown'"  :class="status==='unknown'  ? 'bg-slate-500 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Не проверен</button>
+    </div>
+
+    <div class="h-4 w-px bg-slate-700 hidden sm:block"></div>
+
+    <!-- Branch assignment -->
+    <div class="flex items-center gap-1 text-xs">
+      <span class="text-slate-500 mr-0.5">Филиал:</span>
+      <button @click="branchFilter='all'"      :class="branchFilter==='all'      ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Все</button>
+      <button @click="branchFilter='assigned'" :class="branchFilter==='assigned' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">С филиалом</button>
+      <button @click="branchFilter='free'"     :class="branchFilter==='free'     ? 'bg-amber-700 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Без филиала</button>
+      <select x-model="branchFilter" class="text-xs ml-1" style="padding:3px 8px;max-width:180px">
+        <option value="all">— выбрать филиал —</option>
+        {% for br in branches %}<option value="{{ br.id }}">{{ br.name }}</option>{% endfor %}
+      </select>
+    </div>
+
+  </div>
+
+  <!-- Table -->
+  <div class="card overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="text-slate-500 text-xs border-b border-slate-700 bg-slate-800/40">
+            <th class="p-3 w-8"></th>
+            <th class="text-left p-3">IP</th>
+            <th class="text-left p-3">Описание</th>
+            <th class="text-left p-3">Филиал</th>
+            <th class="text-left p-3 w-24">Пинг</th>
+            <th class="text-left p-3 w-32">Проверка</th>
+            <th class="p-3 w-28"></th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800">
+          {% for r in routers %}
+          <tr class="hover:bg-slate-800/30 transition"
+              x-show='matches({{ {
+                "text":   r.ip ~ " " ~ (r.description or "") ~ " " ~ (r.branch_name or ""),
+                "status": "online" if r.is_online else ("offline" if r.is_online is not none else "unknown"),
+                "branch": r.branch_id|string if r.branch_id else "none"
+              }|tojson }})'>
+
+            <td class="p-3">
+              {% if r.is_online is none %}<span class="w-2.5 h-2.5 rounded-full bg-slate-500 inline-block"></span>
+              {% elif r.is_online %}<span class="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block"></span>
+              {% else %}<span class="w-2.5 h-2.5 rounded-full bg-red-500 inline-block pulse-red"></span>{% endif %}
+            </td>
+            <td class="p-3 font-mono text-xs text-slate-200">{{ r.ip }}</td>
+            <td class="p-3 text-slate-400 text-xs">{{ r.description or '—' }}</td>
+            <td class="p-3 text-slate-400 text-xs">{{ r.branch_name or '—' }}</td>
+            <td class="p-3 text-xs
+              {% if r.is_online %}text-emerald-400{% elif r.is_online is not none %}text-red-400{% else %}text-slate-500{% endif %}">
+              {% if r.is_online is none %}—{% elif r.is_online %}{{ r.response_ms }}мс{% else %}Недоступен{% endif %}
+            </td>
+            <td class="p-3 text-slate-500 text-xs whitespace-nowrap">{{ r.last_check_str or '—' }}</td>
+            <td class="p-3">
+              {% if request.state.user.role == 'admin' %}
+              <div class="flex items-center justify-end gap-2">
+                <button @click='modal=true; editId={{ r.id }}; editData={{ {"ip":r.ip,"description":r.description or "","branch_id":r.branch_id or ""}|tojson }}'
+                        class="btn btn-ghost py-1 px-2">Изм.</button>
+                <form method="post" action="/admin/routers/{{ r.id }}/delete"
+                      onsubmit="return confirm('Удалить роутер {{ r.ip }}?')">
+                  <button type="submit" class="btn btn-danger py-1 px-2">Удал.</button>
+                </form>
+              </div>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="7" class="p-6 text-center text-slate-500">Роутеры не добавлены</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Modal -->
+  <div x-show="modal" x-cloak class="modal-overlay" @click.self="modal=false">
+    <div class="modal-box" @click.stop>
+      <h2 class="text-white font-semibold mb-4" x-text="editId ? 'Изменить роутер' : 'Новый роутер'"></h2>
+      <form x-show="!editId" method="post" action="/admin/routers/add" class="space-y-3">
+        <div><label class="text-slate-400 text-xs mb-1 block">IP-адрес *</label><input type="text" name="ip" required placeholder="192.168.1.1"></div>
+        <div><label class="text-slate-400 text-xs mb-1 block">Описание</label><input type="text" name="description" placeholder="Роутер Кемерово"></div>
+        <div><label class="text-slate-400 text-xs mb-1 block">Филиал</label>
+          <select name="branch_id"><option value="">— без филиала —</option>
+            {% for br in branches %}<option value="{{ br.id }}">{{ br.name }}</option>{% endfor %}
+          </select></div>
+        <div class="flex gap-2 pt-2">
+          <button type="submit" class="btn btn-primary flex-1">Сохранить</button>
+          <button type="button" @click="modal=false" class="btn btn-ghost flex-1">Отмена</button>
+        </div>
+      </form>
+      <template x-if="editId">
+        <form :action="'/admin/routers/'+editId+'/edit'" method="post" class="space-y-3">
+          <div><label class="text-slate-400 text-xs mb-1 block">IP-адрес *</label><input type="text" name="ip" :value="editData.ip" required></div>
+          <div><label class="text-slate-400 text-xs mb-1 block">Описание</label><input type="text" name="description" :value="editData.description"></div>
+          <div><label class="text-slate-400 text-xs mb-1 block">Филиал</label>
+            <select name="branch_id"><option value="">— без филиала —</option>
+              {% for br in branches %}<option value="{{ br.id }}" :selected="editData.branch_id=={{ br.id }}">{{ br.name }}</option>{% endfor %}
+            </select></div>
+          <div class="flex gap-2 pt-2">
+            <button type="submit" class="btn btn-primary flex-1">Сохранить</button>
+            <button type="button" @click="modal=false" class="btn btn-ghost flex-1">Отмена</button>
+          </div>
+        </form>
+      </template>
+    </div>
+  </div>
+
+  <style>.pulse-red{animation:pr 1.6s infinite}@keyframes pr{0%,100%{box-shadow:0 0 0 0 rgba(239,68,68,.5)}50%{box-shadow:0 0 0 7px rgba(239,68,68,0)}}</style>
+</div>
+
+<script>
+const ROUTERS = [
+  {% for r in routers %}
+  {
+    text:   {{ (r.ip ~ ' ' ~ (r.description or '') ~ ' ' ~ (r.branch_name or ''))|tojson }},
+    status: {{ ('online' if r.is_online else ('offline' if r.is_online is not none else 'unknown'))|tojson }},
+    branch: {{ (r.branch_id|string if r.branch_id else 'none')|tojson }}
+  }{% if not loop.last %},{% endif %}
+  {% endfor %}
+];
+
+function rtrFilter() {
+  return {
+    modal: false, editId: null, editData: {},
+    search: '', status: 'all', branchFilter: 'all',
+
+    matches(r) {
+      if (this.status !== 'all' && r.status !== this.status) return false;
+      if (this.branchFilter === 'assigned' && r.branch === 'none') return false;
+      if (this.branchFilter === 'free'     && r.branch !== 'none') return false;
+      if (this.branchFilter !== 'all' && this.branchFilter !== 'assigned' && this.branchFilter !== 'free'
+          && r.branch !== this.branchFilter) return false;
+      if (this.search && !r.text.toLowerCase().includes(this.search.toLowerCase())) return false;
+      return true;
+    },
+    get visible() { return ROUTERS.filter(r => this.matches(r)).length; }
+  };
+}
+</script>
+{% endblock %}

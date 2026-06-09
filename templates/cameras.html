@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ru" x-data="camFilter()">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Камеры — NVR Monitor</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <style>
+    body{background:#0f172a}
+    .card{background:#1e293b;border:1px solid #334155;border-radius:12px}
+    select{background:#0f172a;border:1px solid #475569;border-radius:6px;color:#f1f5f9;padding:3px 6px;font-size:.8rem}
+    select:focus{outline:none;border-color:#6366f1}
+    input[type=text]{background:#0f172a;border:1px solid #475569;border-radius:6px;color:#f1f5f9;padding:4px 10px;font-size:.85rem}
+    input[type=text]:focus{outline:none;border-color:#6366f1}
+    ::-webkit-scrollbar{width:5px;height:5px}
+    ::-webkit-scrollbar-track{background:#1e293b}
+    ::-webkit-scrollbar-thumb{background:#475569;border-radius:3px}
+  </style>
+</head>
+<body class="text-slate-100 min-h-screen p-4 md:p-6">
+<div class="max-w-7xl mx-auto">
+
+  <!-- Header -->
+  <div class="flex items-center justify-between mb-5 flex-wrap gap-3">
+    <div>
+      <h1 class="text-xl font-bold text-white">Управление камерами</h1>
+      <p class="text-slate-500 text-xs mt-0.5">Назначение филиалов и исключение из мониторинга</p>
+    </div>
+    <div class="flex gap-2">
+      <a href="/branches" class="bg-slate-700 hover:bg-slate-600 text-slate-300 text-xs px-3 py-1.5 rounded-lg transition">Филиалы</a>
+      <a href="/" class="bg-slate-700 hover:bg-slate-600 text-slate-300 text-xs px-3 py-1.5 rounded-lg transition">← Дашборд</a>
+    </div>
+  </div>
+
+  <!-- Filter bar -->
+  <div class="card px-4 py-3 mb-4 flex flex-wrap items-center gap-4">
+    <div class="flex items-center gap-2 flex-1 min-w-40">
+      <svg class="w-3.5 h-3.5 text-slate-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z"/>
+      </svg>
+      <input x-model="search" type="text" placeholder="Поиск по названию, каналу…" class="w-full bg-transparent outline-none text-xs placeholder-slate-600">
+      <button x-show="search" @click="search=''" class="text-slate-500 hover:text-slate-300 text-xs">✕</button>
+    </div>
+
+    <div class="h-4 w-px bg-slate-700 hidden sm:block"></div>
+
+    <div class="flex items-center gap-1.5 flex-wrap">
+      <span class="text-slate-500 text-xs">NVR:</span>
+      <button @click="nvr=''" :class="nvr==='' ? 'bg-slate-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'"
+              class="text-xs px-2.5 py-1 rounded-full transition">Все</button>
+      {% for n in nvrs %}
+      <button @click="nvr='{{ n }}'" :class="nvr==='{{ n }}' ? 'bg-indigo-700 text-indigo-200' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'"
+              class="text-xs px-2.5 py-1 rounded-full transition">{{ n }}</button>
+      {% endfor %}
+    </div>
+
+    <div class="h-4 w-px bg-slate-700 hidden sm:block"></div>
+
+    <div class="flex items-center gap-1.5 flex-wrap">
+      <span class="text-slate-500 text-xs">Показать:</span>
+      <button @click="showExcluded='all'" :class="showExcluded==='all' ? 'bg-slate-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'"
+              class="text-xs px-2.5 py-1 rounded-full transition">Все</button>
+      <button @click="showExcluded='active'" :class="showExcluded==='active' ? 'bg-emerald-700 text-emerald-200' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'"
+              class="text-xs px-2.5 py-1 rounded-full transition">Активные</button>
+      <button @click="showExcluded='excluded'" :class="showExcluded==='excluded' ? 'bg-slate-500 text-slate-200' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'"
+              class="text-xs px-2.5 py-1 rounded-full transition">Исключённые</button>
+    </div>
+
+    <div class="ml-auto text-xs text-slate-500">
+      <span x-text="visible"></span> / {{ cams|length }}
+    </div>
+  </div>
+
+  <!-- Table -->
+  <div class="card overflow-hidden">
+    <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="text-slate-500 text-xs border-b border-slate-700 bg-slate-800/40">
+          <th class="text-left p-3 pr-2">Статус</th>
+          <th class="text-left p-3 pr-3">NVR</th>
+          <th class="text-left p-3 pr-3">Канал</th>
+          <th class="text-left p-3 pr-3">Название</th>
+          <th class="text-left p-3 pr-3 min-w-48">Филиал</th>
+          <th class="text-center p-3 pr-3">Исключить</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-800/60">
+        {% for cam in cams %}
+        <tr class="hover:bg-slate-800/30 transition"
+            :class="{{ '{' }}'opacity-40': {{ 'true' if cam.excluded else 'false' }}{{ '}' }}"
+            x-show="matches({
+              nvr: {{ cam.nvr_name | tojson }},
+              name: {{ (cam.name ~ ' ' ~ cam.channel_id) | tojson }},
+              excluded: {{ 'true' if cam.excluded else 'false' }}
+            })">
+
+          <!-- Status dot -->
+          <td class="p-3 pr-2">
+            <span class="w-2 h-2 rounded-full inline-block
+                         {% if cam.excluded %}bg-slate-600
+                         {% elif cam.is_online %}bg-emerald-400
+                         {% else %}bg-red-500{% endif %}"></span>
+          </td>
+
+          <!-- NVR -->
+          <td class="p-3 pr-3 text-slate-400 text-xs whitespace-nowrap">{{ cam.nvr_name }}</td>
+
+          <!-- Channel ID -->
+          <td class="p-3 pr-3 font-mono text-xs text-slate-400">{{ cam.channel_id }}</td>
+
+          <!-- Name -->
+          <td class="p-3 pr-3 text-white text-xs">{{ cam.name }}</td>
+
+          <!-- Branch selector -->
+          <td class="p-3 pr-3">
+            <form method="post" action="/cameras/{{ cam.id }}/branch" class="flex items-center gap-1.5">
+              <select name="branch_id" onchange="this.form.submit()" class="flex-1">
+                <option value="">— без филиала —</option>
+                {% for br in branches %}
+                <option value="{{ br.id }}" {% if cam.branch_id == br.id %}selected{% endif %}>{{ br.name }}</option>
+                {% endfor %}
+              </select>
+            </form>
+          </td>
+
+          <!-- Exclude toggle -->
+          <td class="p-3 text-center">
+            <form method="post" action="/cameras/{{ cam.id }}/exclude">
+              <input type="hidden" name="excluded" value="{{ '0' if cam.excluded else '1' }}">
+              <button type="submit"
+                      class="text-xs px-2.5 py-1 rounded-full transition
+                             {% if cam.excluded %}bg-slate-700 text-slate-400 hover:bg-slate-600
+                             {% else %}bg-slate-800 text-slate-500 hover:bg-red-900/50 hover:text-red-400{% endif %}">
+                {{ 'Включить' if cam.excluded else 'Исключить' }}
+              </button>
+            </form>
+          </td>
+
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  const CAMS = [
+    {% for cam in cams %}
+    { nvr: {{ cam.nvr_name|tojson }}, name: {{ (cam.name ~ ' ' ~ cam.channel_id)|tojson }}, excluded: {{ 'true' if cam.excluded else 'false' }} },
+    {% endfor %}
+  ];
+
+  function camFilter() {
+    return {
+      search: '',
+      nvr: '',
+      showExcluded: 'all',
+
+      matches({ nvr, name, excluded }) {
+        if (this.nvr && nvr !== this.nvr) return false;
+        if (this.showExcluded === 'active'   &&  excluded) return false;
+        if (this.showExcluded === 'excluded' && !excluded) return false;
+        if (this.search) {
+          const q = this.search.toLowerCase();
+          if (!name.toLowerCase().includes(q)) return false;
+        }
+        return true;
+      },
+
+      get visible() {
+        return CAMS.filter(c => this.matches(c)).length;
+      },
+    };
+  }
+</script>
+</body>
+</html>

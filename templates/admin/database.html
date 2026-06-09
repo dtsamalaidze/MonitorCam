@@ -1,0 +1,246 @@
+{% extends "admin/layout.html" %}
+{% block title %}База данных{% endblock %}
+{% block content %}
+
+<style>
+  .op-card{background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07);border-radius:14px;padding:22px}
+  .op-title{font-size:.8rem;font-weight:600;color:#cbd5e1;margin-bottom:4px}
+  .op-desc{font-size:.72rem;color:#475569;margin-bottom:16px;line-height:1.5}
+  .stat-val{font-size:1.5rem;font-weight:700;color:#f1f5f9;line-height:1}
+  .stat-lbl{font-size:.65rem;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:#475569;margin-bottom:6px}
+  .tbl-row{border-top:1px solid rgba(255,255,255,.04);transition:background .1s}
+  .tbl-row:hover{background:rgba(255,255,255,.02)}
+  .tag-warn{background:rgba(245,158,11,.15);border:1px solid rgba(245,158,11,.2);color:#fbbf24;border-radius:5px;font-size:.65rem;padding:1px 6px}
+  .tag-ok  {background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.2);color:#34d399;border-radius:5px;font-size:.65rem;padding:1px 6px}
+  .tag-na  {background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);color:#475569;border-radius:5px;font-size:.65rem;padding:1px 6px}
+  .sep{height:1px;background:rgba(255,255,255,.05);margin:6px 0}
+</style>
+
+<div class="max-w-5xl mx-auto space-y-5">
+
+  <!-- Header -->
+  <div class="flex items-center justify-between">
+    <div>
+      <h1 class="text-xl font-bold text-slate-100">Обслуживание базы данных</h1>
+      {% if pg_name != '—' %}
+      <p class="text-xs text-slate-500 mt-1">{{ db_version }} · база <span class="text-indigo-400 font-mono">{{ pg_name }}</span></p>
+      {% endif %}
+    </div>
+    <a href="/admin/database" class="btn btn-ghost text-xs">Обновить</a>
+  </div>
+
+  <!-- Alert: error -->
+  {% if err %}
+  <div style="background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.25);border-radius:12px;padding:12px 16px;color:#fca5a5;font-size:.82rem">
+    <strong>Ошибка:</strong> {{ err }}
+  </div>
+  {% endif %}
+
+  <!-- Alert: success -->
+  {% if msg %}
+  {% set mk = msg.split(':')[0] %}
+  {% set mv = msg.split(':')[1] if ':' in msg else '' %}
+  <div style="background:rgba(16,185,129,.1);border:1px solid rgba(16,185,129,.2);border-radius:12px;padding:12px 16px;color:#6ee7b7;font-size:.82rem">
+    {% if mk == 'truncated' %}Удалено устаревших строк: <strong>{{ mv }}</strong>
+    {% elif mk == 'autotrim_saved' %}Настройки автообрезки сохранены.
+    {% else %}{{ msg }}
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <!-- DB Stats -->
+  {% if is_pg %}
+  <div class="card p-5 grid grid-cols-2 sm:grid-cols-4 gap-4">
+    <div>
+      <div class="stat-lbl">Размер БД</div>
+      <div class="stat-val">{{ db_size }}</div>
+    </div>
+    <div>
+      <div class="stat-lbl">Таблиц</div>
+      <div class="stat-val">{{ tables | length }}</div>
+    </div>
+    <div>
+      <div class="stat-lbl">База данных</div>
+      <div class="font-mono text-indigo-300 text-sm mt-1">{{ pg_name }}</div>
+    </div>
+    <div>
+      <div class="stat-lbl">Версия</div>
+      <div class="text-slate-400 text-xs mt-1 leading-relaxed">{{ db_version }}</div>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Truncate -->
+  <div class="op-card" x-data="{ tbl: 'router_ping_log', days: 30 }">
+    <div class="op-title">Обрезка устаревших данных</div>
+    <div class="op-desc">
+      Удаление старых записей для освобождения дискового пространства.
+    </div>
+    <form method="post" action="/admin/database/truncate"
+          @submit.prevent="if(confirm(`Удалить записи старше ${days} дн. из таблицы «${tbl}»?\n\nЭто действие необратимо.`)){$el.submit()}">
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Таблица</label>
+          <select name="table" x-model="tbl">
+            <option value="router_ping_log">router_ping_log — пинги роутеров</option>
+            <option value="events">events — события камер</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Хранить последние N дней</label>
+          <input type="number" name="days" x-model="days" min="1" max="3650"
+                 style="width:120px">
+        </div>
+        <button type="submit" class="btn btn-danger">Удалить устаревшие записи</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Auto-trim Settings -->
+  <div class="card overflow-hidden">
+    <div class="px-5 py-4 border-b border-white/5 flex items-center justify-between">
+      <div>
+        <span class="text-sm font-semibold text-slate-300">Автоматическая обрезка</span>
+        <span class="text-xs text-slate-500 ml-2">задача Celery beat</span>
+      </div>
+      <div class="flex items-center gap-3">
+        {% if autotrim.last_run %}
+        <span class="text-xs text-slate-500">последний запуск: {{ autotrim.last_run }}</span>
+        {% endif %}
+        {% if autotrim.last_result %}
+        <span class="tag-ok text-xs">{{ autotrim.last_result }}</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <form method="post" action="/admin/database/autotrim"
+          x-data="{
+            pe: {{ 'true' if autotrim.pings_enabled else 'false' }},
+            ee: {{ 'true' if autotrim.events_enabled else 'false' }}
+          }"
+          class="p-5 space-y-5">
+
+      <!-- Ping logs row -->
+      <div class="flex items-start gap-4">
+        <div class="flex items-center gap-2 pt-0.5" style="min-width:160px">
+          <button type="button"
+            @click="pe = !pe"
+            class="relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none"
+            :class="pe ? 'bg-indigo-500' : 'bg-slate-700'">
+            <span class="pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow transform transition duration-200"
+                  :class="pe ? 'translate-x-4' : 'translate-x-0'"></span>
+          </button>
+          <input type="hidden" name="pings_enabled" :value="pe ? '1' : '0'">
+          <span class="text-sm text-slate-300 font-medium">Пинги роутеров</span>
+        </div>
+        <div class="flex items-center gap-2" :class="pe ? '' : 'opacity-40 pointer-events-none'">
+          <span class="text-xs text-slate-500">хранить последние</span>
+          <input type="number" name="pings_days"
+                 value="{{ autotrim.pings_days }}"
+                 min="1" max="3650"
+                 style="width:80px;text-align:center">
+          <span class="text-xs text-slate-500">дней из <span class="font-mono text-indigo-400">router_ping_log</span></span>
+        </div>
+      </div>
+
+      <!-- Events row -->
+      <div class="flex items-start gap-4">
+        <div class="flex items-center gap-2 pt-0.5" style="min-width:160px">
+          <button type="button"
+            @click="ee = !ee"
+            class="relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none"
+            :class="ee ? 'bg-indigo-500' : 'bg-slate-700'">
+            <span class="pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow transform transition duration-200"
+                  :class="ee ? 'translate-x-4' : 'translate-x-0'"></span>
+          </button>
+          <input type="hidden" name="events_enabled" :value="ee ? '1' : '0'">
+          <span class="text-sm text-slate-300 font-medium">События камер</span>
+        </div>
+        <div class="flex items-center gap-2" :class="ee ? '' : 'opacity-40 pointer-events-none'">
+          <span class="text-xs text-slate-500">хранить последние</span>
+          <input type="number" name="events_days"
+                 value="{{ autotrim.events_days }}"
+                 min="1" max="3650"
+                 style="width:80px;text-align:center">
+          <span class="text-xs text-slate-500">дней из <span class="font-mono text-indigo-400">events</span></span>
+        </div>
+      </div>
+
+      <div class="sep"></div>
+
+      <!-- Schedule row -->
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <span class="text-xs text-slate-400">Запускать в</span>
+          <select name="hour" style="width:90px">
+            {% for h in range(24) %}
+            <option value="{{ h }}" {% if autotrim.hour == h | string %}selected{% endif %}>
+              {{ "%02d:05"|format(h) }} MSK
+            </option>
+            {% endfor %}
+          </select>
+          <span class="text-xs text-slate-500">(ежедневно, московское время)</span>
+        </div>
+        <button type="submit" class="btn btn-primary">Сохранить настройки</button>
+      </div>
+
+    </form>
+  </div>
+
+  <!-- Table Stats -->
+  {% if tables %}
+  <div class="card overflow-hidden">
+    <div class="px-5 py-4 border-b border-white/5 flex items-center justify-between">
+      <span class="text-sm font-semibold text-slate-300">Статистика таблиц</span>
+      <span class="text-xs text-slate-600">pg_stat_user_tables</span>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-xs">
+        <thead>
+          <tr>
+            <th class="text-left px-4 py-2.5">Таблица</th>
+            <th class="text-right px-4 py-2.5">Живых строк</th>
+            <th class="text-right px-4 py-2.5">Мёртвых</th>
+            <th class="text-right px-4 py-2.5">Размер</th>
+            <th class="text-right px-4 py-2.5">Vacuum</th>
+            <th class="text-right px-4 py-2.5">Analyze</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for t in tables %}
+          {% set dead = t.n_dead_tup | int %}
+          {% set live = t.n_live_tup | int %}
+          {% set bloat = (dead / live) if live > 0 else 0 %}
+          <tr class="tbl-row">
+            <td class="px-4 py-2.5 font-mono text-indigo-300 font-medium">{{ t.relname }}</td>
+            <td class="px-4 py-2.5 text-right text-slate-300">{{ "{:,}".format(live) }}</td>
+            <td class="px-4 py-2.5 text-right">
+              {% if dead > 0 %}
+              <span class="{% if bloat > 0.2 %}tag-warn{% else %}tag-ok{% endif %}">
+                {{ "{:,}".format(dead) }}
+                {% if bloat > 0.01 %}({{ "%.0f"|format(bloat*100) }}%){% endif %}
+              </span>
+              {% else %}
+              <span class="tag-ok">0</span>
+              {% endif %}
+            </td>
+            <td class="px-4 py-2.5 text-right text-slate-400">{{ t.total_size }}</td>
+            <td class="px-4 py-2.5 text-right text-slate-500">
+              {% set vt = t.last_autovacuum or t.last_vacuum %}
+              {% if vt %}{{ vt.strftime('%d.%m %H:%M') }}{% else %}<span class="tag-na">—</span>{% endif %}
+            </td>
+            <td class="px-4 py-2.5 text-right text-slate-500">
+              {% set at = t.last_autoanalyze or t.last_analyze %}
+              {% if at %}{{ at.strftime('%d.%m %H:%M') }}{% else %}<span class="tag-na">—</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+
+</div>
+{% endblock %}

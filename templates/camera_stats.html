@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{ cam.name }} — Статистика</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <style>
+    *{box-sizing:border-box}
+    body{
+      background:#060b18;
+      background-image:
+        radial-gradient(ellipse 80% 50% at 20% -10%,rgba(99,102,241,.15) 0%,transparent 60%),
+        radial-gradient(ellipse 60% 40% at 80% 110%,rgba(139,92,246,.1) 0%,transparent 60%);
+      font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+    }
+    .card{
+      background:rgba(255,255,255,.04);
+      backdrop-filter:blur(14px);
+      -webkit-backdrop-filter:blur(14px);
+      border:1px solid rgba(255,255,255,.08);
+      border-radius:14px;
+    }
+    .badge{display:inline-block;border-radius:9999px;font-size:.68rem;font-weight:600;padding:2px 8px}
+    .gradient-text{background:linear-gradient(135deg,#818cf8,#a78bfa);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+    [x-cloak]{display:none!important}
+    ::-webkit-scrollbar{width:4px;height:4px}
+    ::-webkit-scrollbar-track{background:transparent}
+    ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:2px}
+    input[type="date"],input[type="datetime-local"]{
+      background:rgba(255,255,255,.05);
+      border:1px solid rgba(255,255,255,.1);
+      border-radius:8px;
+      color:#e2e8f0;
+      padding:5px 10px;
+      font-size:.78rem;
+      outline:none;
+      color-scheme:dark;
+    }
+    input[type="date"]:focus,input[type="datetime-local"]:focus{
+      border-color:rgba(99,102,241,.5);
+      background:rgba(255,255,255,.07);
+    }
+    .filter-btn{padding:5px 12px;border-radius:8px;font-size:.75rem;font-weight:500;cursor:pointer;transition:all .15s;border:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.04);color:#475569}
+    .filter-btn:hover{color:#94a3b8;background:rgba(255,255,255,.07)}
+    .filter-btn.active{background:rgba(99,102,241,.25);border-color:rgba(99,102,241,.4);color:#a5b4fc}
+    .nav-btn{padding:5px 9px;border-radius:8px;font-size:.8rem;font-weight:600;cursor:pointer;transition:all .15s;border:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.04);color:#475569;line-height:1}
+    .nav-btn:hover{color:#94a3b8;background:rgba(255,255,255,.07)}
+    .submit-btn{padding:6px 16px;border-radius:9px;font-size:.78rem;font-weight:500;background:rgba(99,102,241,.2);border:1px solid rgba(99,102,241,.35);color:#a5b4fc;transition:all .15s;cursor:pointer}
+    .submit-btn:hover{background:rgba(99,102,241,.35);color:#e0e7ff}
+  </style>
+</head>
+<body class="text-slate-100 min-h-screen p-4 md:p-6">
+<div class="max-w-5xl mx-auto">
+
+  <!-- Nav -->
+  <nav class="flex items-center gap-1.5 mb-6 text-xs flex-wrap" style="color:#374151">
+    <a href="/" style="color:#475569;transition:color .15s" onmouseover="this.style.color='#94a3b8'" onmouseout="this.style.color='#475569'">Дашборд</a>
+    <span style="color:#1e293b">/</span>
+    <a href="/admin/cameras" style="color:#475569;transition:color .15s" onmouseover="this.style.color='#94a3b8'" onmouseout="this.style.color='#475569'">Камеры</a>
+    <span style="color:#1e293b">/</span>
+    <span style="color:#94a3b8">{{ cam.name }}</span>
+  </nav>
+
+  <!-- Header -->
+  <div class="flex items-start justify-between mb-6 gap-4 flex-wrap">
+    <div>
+      <div class="flex items-center gap-3 mb-1">
+        <span class="w-3 h-3 rounded-full {% if cam.is_online %}bg-emerald-400{% else %}bg-red-500{% endif %}"></span>
+        <h1 class="text-2xl font-bold text-white">{{ cam.name }}</h1>
+        <span class="badge font-mono" style="background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);color:#64748b">{{ cam.channel_id }}</span>
+      </div>
+      <div class="flex items-center gap-3 text-sm text-slate-400 flex-wrap">
+        <span>{{ cam.nvr_name }}</span>
+        <span class="text-slate-600">·</span>
+        <span>{{ cam.branch }}</span>
+        {% if cam.router_ip %}
+        <span class="text-slate-600">·</span>
+        <span class="font-mono text-xs">{{ cam.router_ip }}</span>
+        {% endif %}
+      </div>
+      {% if not cam.is_online %}
+      <div class="mt-2 flex items-center gap-2">
+        <span class="badge" style="background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.3);color:#fca5a5">Оффлайн</span>
+        {% if cam.detect_label %}<span class="text-red-400 text-xs">{{ cam.detect_label }}</span>{% endif %}
+        {% if stats.current_outage %}
+        <span class="text-red-300 text-xs">уже {{ stats.current_outage }}</span>
+        {% endif %}
+      </div>
+      {% else %}
+      <div class="mt-2"><span class="badge" style="background:rgba(16,185,129,.15);border:1px solid rgba(16,185,129,.3);color:#6ee7b7">Онлайн</span></div>
+      {% endif %}
+    </div>
+
+    <!-- Live stream player -->
+    <div x-data="streamPlayer()" @keydown.escape.window="open && close()">
+      <button @click="startStream()"
+              class="flex items-center gap-2 px-4 py-2 text-sm font-medium transition"
+              style="background:rgba(99,102,241,.2);border:1px solid rgba(99,102,241,.35);border-radius:12px;color:#a5b4fc"
+              onmouseover="this.style.background='rgba(99,102,241,.35)';this.style.color='#e0e7ff'"
+              onmouseout="this.style.background='rgba(99,102,241,.2)';this.style.color='#a5b4fc'">
+        <svg class="w-4 h-4 flex-shrink-0" fill="currentColor" viewBox="0 0 24 24">
+          <path d="M8 5v14l11-7z"/>
+        </svg>
+        Смотреть
+      </button>
+
+      <div x-show="open" x-cloak
+           class="fixed inset-0 z-50 flex items-center justify-center p-4"
+           style="background:rgba(0,0,0,.75);backdrop-filter:blur(8px)"
+           @click.self="close()">
+        <div style="background:rgba(10,14,26,.92);backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.1);border-radius:20px;overflow:hidden;width:100%;max-width:768px;box-shadow:0 24px 64px rgba(0,0,0,.6)">
+          <div class="flex items-center justify-between px-5 py-3.5" style="border-bottom:1px solid rgba(255,255,255,.08)">
+            <span class="text-white text-sm font-medium">{{ cam.name }} — live</span>
+            <button @click="close()" style="color:#475569;font-size:1.2rem;line-height:1;transition:color .15s" onmouseover="this.style.color='#e2e8f0'" onmouseout="this.style.color='#475569'">✕</button>
+          </div>
+          <div class="relative bg-black" style="aspect-ratio:16/9">
+            <video x-ref="video" class="w-full h-full" controls muted playsinline></video>
+            <div x-show="loading"
+                 class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/70">
+              <div class="w-8 h-8 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+              <span class="text-slate-300 text-sm">Запуск потока…</span>
+            </div>
+            <div x-show="error && !loading"
+                 class="absolute inset-0 flex items-center justify-center bg-black/80">
+              <span class="text-red-400 text-sm" x-text="error"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Period filter -->
+  <div class="card p-4 mb-5" x-data="periodFilter()">
+
+    <!-- Row 1: period buttons -->
+    <div>
+      <div style="color:#374151;font-size:.7rem;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">Период</div>
+      <div class="flex gap-1 flex-wrap items-center">
+        {% for p, label in [('24h','24ч'),('7d','7д'),('30d','30д'),('all','Всё')] %}
+        <a href="?period={{ p }}" class="filter-btn {% if filter.period == p %}active{% endif %}">{{ label }}</a>
+        {% endfor %}
+
+        <span style="color:rgba(255,255,255,.1);margin:0 2px;font-size:.85rem;user-select:none">│</span>
+
+        <button type="button" class="filter-btn" @click="mode = mode === 'day' ? null : 'day'"
+                :class="mode === 'day' ? 'active' : ''">
+          День
+        </button>
+        <button type="button" class="filter-btn" @click="mode = mode === 'week' ? null : 'week'"
+                :class="mode === 'week' ? 'active' : ''">
+          Неделя
+        </button>
+        <button type="button" class="filter-btn" @click="mode = mode === 'custom' ? null : 'custom'"
+                :class="mode === 'custom' ? 'active' : ''">
+          Диапазон
+        </button>
+      </div>
+    </div>
+
+    <!-- Day picker panel -->
+    <div x-show="mode === 'day'" x-cloak x-transition.opacity.duration.150ms
+         class="mt-3 pt-3" style="border-top:1px solid rgba(255,255,255,.06)">
+      <div class="flex flex-wrap items-end gap-3">
+
+        <!-- Quick shortcuts -->
+        <div>
+          <div style="color:#374151;font-size:.7rem;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">Быстро</div>
+          <div class="flex gap-1">
+            <button type="button" class="filter-btn" @click="setToday()">Сегодня</button>
+            <button type="button" class="filter-btn" @click="setYesterday()">Вчера</button>
+          </div>
+        </div>
+
+        <!-- Date + nav -->
+        <form action="" method="get" class="flex items-end gap-1">
+          <input type="hidden" name="period" value="day">
+          <div>
+            <div style="color:#374151;font-size:.7rem;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">Точная дата</div>
+            <div class="flex items-center gap-1">
+              <button type="button" class="nav-btn" @click="prevDay()" title="Предыдущий день">←</button>
+              <input type="date" name="date_from" x-model="dateVal">
+              <button type="button" class="nav-btn" @click="nextDay()" title="Следующий день">→</button>
+            </div>
+          </div>
+          <button type="submit" class="submit-btn" style="margin-left:4px">Показать</button>
+        </form>
+
+      </div>
+    </div>
+
+    <!-- Week picker panel -->
+    <div x-show="mode === 'week'" x-cloak x-transition.opacity.duration.150ms
+         class="mt-3 pt-3" style="border-top:1px solid rgba(255,255,255,.06)">
+      <div class="flex flex-wrap items-end gap-3">
+
+        <!-- Quick shortcuts -->
+        <div>
+          <div style="color:#374151;font-size:.7rem;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">Быстро</div>
+          <div class="flex gap-1">
+            <button type="button" class="filter-btn" @click="setThisWeek()">Эта неделя</button>
+            <button type="button" class="filter-btn" @click="setLastWeek()">Прошлая</button>
+          </div>
+        </div>
+
+        <!-- Week + nav -->
+        <form action="" method="get" class="flex items-end gap-1">
+          <input type="hidden" name="period" value="week">
+          <div>
+            <div style="color:#374151;font-size:.7rem;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">Начало недели (Пн)</div>
+            <div class="flex items-center gap-1">
+              <button type="button" class="nav-btn" @click="prevWeek()" title="Предыдущая неделя">←</button>
+              <input type="date" name="date_from" x-model="weekVal">
+              <button type="button" class="nav-btn" @click="nextWeek()" title="Следующая неделя">→</button>
+            </div>
+          </div>
+          <button type="submit" class="submit-btn" style="margin-left:4px">Показать</button>
+        </form>
+
+      </div>
+    </div>
+
+    <!-- Custom range panel -->
+    <div x-show="mode === 'custom'" x-cloak x-transition.opacity.duration.150ms
+         class="mt-3 pt-3" style="border-top:1px solid rgba(255,255,255,.06)">
+      <form action="" method="get" class="flex flex-wrap items-end gap-2">
+        <input type="hidden" name="period" value="custom">
+        <div>
+          <div style="color:#374151;font-size:.7rem;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">С</div>
+          <input type="datetime-local" name="date_from" value="{{ filter.date_from or '' }}">
+        </div>
+        <div>
+          <div style="color:#374151;font-size:.7rem;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">По</div>
+          <input type="datetime-local" name="date_to" value="{{ filter.date_to or '' }}">
+        </div>
+        <button type="submit" class="submit-btn">Показать</button>
+      </form>
+    </div>
+
+    <!-- Active period label -->
+    <div class="mt-3 flex items-center gap-2 flex-wrap" style="border-top:1px solid rgba(255,255,255,.05);padding-top:10px">
+      <span style="color:#374151;font-size:.72rem">Выбранный период:</span>
+      <span style="color:#818cf8;font-size:.78rem;font-weight:500">{{ filter.label }}</span>
+      <span style="color:#374151;font-size:.72rem;margin-left:8px">·</span>
+      <span style="color:#374151;font-size:.72rem">Простой: <span style="color:{% if period_stats.dt != '0' %}#fca5a5{% else %}#6ee7b7{% endif %}">{{ period_stats.dt }}</span></span>
+      <span style="color:#374151;font-size:.72rem">·</span>
+      <span style="color:#374151;font-size:.72rem">Uptime: <span style="color:{% if period_stats.uptime_pct >= 95 %}#6ee7b7{% elif period_stats.uptime_pct >= 80 %}#fcd34d{% else %}#fca5a5{% endif %}">{{ period_stats.uptime_pct }}%</span></span>
+      <span style="color:#374151;font-size:.72rem">·</span>
+      <span style="color:#374151;font-size:.72rem">Инцидентов: <span style="color:#94a3b8">{{ period_stats.incidents }}</span></span>
+    </div>
+  </div>
+
+  <!-- Stat cards -->
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+    <div class="card p-4 text-center" style="{% if stats.dt_24h != '0' %}box-shadow:0 0 0 1px rgba(239,68,68,.2),0 4px 20px rgba(239,68,68,.06){% else %}box-shadow:0 0 0 1px rgba(16,185,129,.15),0 4px 20px rgba(16,185,129,.04){% endif %}">
+      <div style="font-size:.72rem;color:#374151;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">Простой 24ч</div>
+      <div class="text-xl font-bold {% if stats.dt_24h != '0' %}text-red-400{% else %}text-emerald-400{% endif %}">{{ stats.dt_24h }}</div>
+    </div>
+    <div class="card p-4 text-center">
+      <div style="font-size:.72rem;color:#374151;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">Простой 7д</div>
+      <div class="text-xl font-bold {% if stats.dt_7d != '0' %}text-amber-400{% else %}text-emerald-400{% endif %}">{{ stats.dt_7d }}</div>
+    </div>
+    <div class="card p-4 text-center">
+      <div style="font-size:.72rem;color:#374151;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">Простой 30д</div>
+      <div class="text-xl font-bold {% if stats.dt_30d != '0' %}text-amber-400{% else %}text-emerald-400{% endif %}">{{ stats.dt_30d }}</div>
+    </div>
+    <div class="card p-4 text-center" style="{% if stats.uptime_pct >= 95 %}box-shadow:0 0 0 1px rgba(16,185,129,.2),0 4px 20px rgba(16,185,129,.06){% endif %}">
+      <div style="font-size:.72rem;color:#374151;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">Uptime</div>
+      <div class="text-xl font-bold {% if stats.uptime_pct >= 95 %}text-emerald-400{% elif stats.uptime_pct >= 80 %}text-amber-400{% else %}text-red-400{% endif %}">{{ stats.uptime_pct }}%</div>
+    </div>
+  </div>
+
+  <!-- Combined timeline: status + router response + downtime -->
+  <div class="card p-4 mb-6">
+    <div class="flex items-center justify-between mb-2">
+      <div>
+        <div class="text-xs font-semibold text-slate-400 uppercase tracking-wide">Состояние · Отклик роутера</div>
+        <div style="font-size:.68rem;color:#374151;margin-top:2px">{{ filter.label }}</div>
+      </div>
+      <div class="flex items-center gap-3" style="font-size:.68rem;color:#374151">
+        <span class="flex items-center gap-1.5">
+          <span class="inline-block w-2.5 h-2.5 rounded-sm" style="background:rgba(16,185,129,.6)"></span>Онлайн
+        </span>
+        <span class="flex items-center gap-1.5">
+          <span class="inline-block w-2.5 h-2.5 rounded-sm" style="background:rgba(239,68,68,.5)"></span>Оффлайн
+        </span>
+        <span>↕ высота = скорость ответа</span>
+      </div>
+    </div>
+    <div class="relative" style="height:96px">
+      <canvas id="timelineChart"></canvas>
+    </div>
+  </div>
+
+  <!-- Event log -->
+  <div class="card overflow-hidden">
+    <div class="px-4 py-3 border-b border-slate-700 flex items-center justify-between">
+      <div>
+        <div style="font-size:.72rem;font-weight:600;color:#374151;text-transform:uppercase;letter-spacing:.04em">События</div>
+        <div style="font-size:.72rem;color:#374151;margin-top:2px">{{ filter.label }} · {{ events|length }} записей</div>
+      </div>
+      <div class="flex items-center gap-3">
+        <span style="font-size:.72rem;color:#374151">Всего: {{ stats.total_events }} · Всё время: {{ stats.dt_all }}</span>
+        <a href="/export/events.xlsx" style="font-size:.72rem;color:#818cf8;transition:color .15s" onmouseover="this.style.color='#a5b4fc'" onmouseout="this.style.color='#818cf8'">⬇ Excel</a>
+      </div>
+    </div>
+    {% if events %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="text-slate-500 text-xs border-b border-slate-700 bg-slate-800/40">
+            <th class="text-left p-3">Время</th>
+            <th class="text-left p-3">Событие</th>
+            <th class="text-left p-3">Длительность простоя</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800">
+          {% for e in events %}
+          <tr class="hover:bg-slate-800/30 transition">
+            <td class="p-3 font-mono text-xs text-slate-400 whitespace-nowrap">{{ e.time_str }}</td>
+            <td class="p-3">
+              {% if e.type == 'Video Signal Lost' %}
+              <span class="badge bg-red-900/60 text-red-400">Потеря сигнала</span>
+              {% else %}
+              <span class="badge bg-emerald-900/60 text-emerald-400">Восстановление</span>
+              {% endif %}
+            </td>
+            <td class="p-3 text-xs">
+              {% if e.type == 'Video Signal Lost' %}
+              <span class="{% if e.duration_str == 'сейчас' %}text-red-400 font-medium{% else %}text-slate-400{% endif %}">
+                {{ e.duration_str }}
+              </span>
+              {% else %}
+              <span class="text-slate-600">—</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="p-6 text-center text-slate-500 text-sm">Событий не зафиксировано</div>
+    {% endif %}
+  </div>
+
+</div>
+
+<script>
+function periodFilter() {
+  const p = '{{ filter.period }}';
+  const rawFrom = '{{ filter.date_from or "" }}';
+
+  function toDateStr(d) {
+    return d.getFullYear() + '-'
+      + String(d.getMonth() + 1).padStart(2, '0') + '-'
+      + String(d.getDate()).padStart(2, '0');
+  }
+  function todayStr() { return toDateStr(new Date()); }
+  function shiftDate(dateStr, days) {
+    const d = new Date(dateStr + 'T12:00:00');
+    d.setDate(d.getDate() + days);
+    return toDateStr(d);
+  }
+  function mondayOfWeek(offsetWeeks) {
+    const d = new Date();
+    const dow = d.getDay() || 7;
+    d.setDate(d.getDate() - dow + 1 + (offsetWeeks || 0) * 7);
+    return toDateStr(d);
+  }
+
+  return {
+    mode: ['day','week','custom'].includes(p) ? p : null,
+    dateVal: (p === 'day' && rawFrom) ? rawFrom.slice(0, 10) : todayStr(),
+    weekVal: (p === 'week' && rawFrom) ? rawFrom.slice(0, 10) : mondayOfWeek(0),
+
+    prevDay()      { window.location.href = '?period=day&date_from=' + shiftDate(this.dateVal, -1); },
+    nextDay()      { window.location.href = '?period=day&date_from=' + shiftDate(this.dateVal,  1); },
+    setToday()     { window.location.href = '?period=day&date_from=' + todayStr(); },
+    setYesterday() { window.location.href = '?period=day&date_from=' + shiftDate(todayStr(), -1); },
+
+    prevWeek()     { window.location.href = '?period=week&date_from=' + shiftDate(this.weekVal, -7); },
+    nextWeek()     { window.location.href = '?period=week&date_from=' + shiftDate(this.weekVal,  7); },
+    setThisWeek()  { window.location.href = '?period=week&date_from=' + mondayOfWeek(0);  },
+    setLastWeek()  { window.location.href = '?period=week&date_from=' + mondayOfWeek(-1); },
+  };
+}
+
+function streamPlayer() {
+  return {
+    open: false, loading: false, error: null, hls: null, heartbeatTimer: null,
+
+    async startStream() {
+      this.open = true;
+      this.loading = true;
+      this.error = null;
+      let url;
+      try {
+        const res  = await fetch('/cameras/{{ cam.id }}/stream/start', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) { this.error = data.error || 'Ошибка запуска'; this.loading = false; return; }
+        url = data.url;
+      } catch {
+        this.error = 'Нет соединения с сервером';
+        this.loading = false;
+        return;
+      }
+      // Start heartbeat immediately so watchdog doesn't kill the stream during startup
+      this.heartbeatTimer = setInterval(
+        () => fetch('/cameras/{{ cam.id }}/stream/heartbeat', { method: 'POST' }),
+        10000
+      );
+      // Poll until FFmpeg produces the manifest (up to 15 seconds)
+      const ready = await this._waitManifest(url, 25);
+      if (!this.open) return;
+      if (!ready) {
+        this.error = 'Поток не запустился (таймаут)';
+        this.loading = false;
+        clearInterval(this.heartbeatTimer);
+        fetch('/cameras/{{ cam.id }}/stream/stop', { method: 'POST' });
+        return;
+      }
+      this._play(url);
+    },
+
+    async _waitManifest(url, maxSec) {
+      for (let i = 0; i < maxSec; i++) {
+        await new Promise(r => setTimeout(r, 1000));
+        if (!this.open) return false;
+        try {
+          const r = await fetch(url, { method: 'HEAD' });
+          if (r.ok) return true;
+        } catch { /* network blip, keep trying */ }
+      }
+      return false;
+    },
+
+    _play(url) {
+      const video = this.$refs.video;
+      if (typeof Hls !== 'undefined' && Hls.isSupported()) {
+        this.hls = new Hls();
+        this.hls.loadSource(url);
+        this.hls.attachMedia(video);
+        this.hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          this.loading = false;
+          video.play().catch(() => {});
+        });
+        this.hls.on(Hls.Events.ERROR, (_, d) => {
+          if (d.fatal) { this.error = 'Ошибка воспроизведения'; this.loading = false; }
+        });
+      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        // Safari native HLS
+        video.src = url;
+        this.loading = false;
+        video.play().catch(() => {});
+      } else {
+        this.error = 'HLS не поддерживается браузером';
+        this.loading = false;
+      }
+    },
+
+    async close() {
+      this.open = false;
+      this.loading = false;
+      this.error = null;
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+      if (this.hls) { this.hls.destroy(); this.hls = null; }
+      if (this.$refs.video) { this.$refs.video.src = ''; }
+      fetch('/cameras/{{ cam.id }}/stream/stop', { method: 'POST' });
+    }
+  };
+}
+</script>
+
+<script>
+Chart.defaults.color = '#475569';
+Chart.defaults.borderColor = 'rgba(255,255,255,.06)';
+
+(function () {
+  const segs = {{ timeline_segments | tojson }};
+  const mode = '{{ timeline_mode }}';
+  const ctx  = document.getElementById('timelineChart');
+  if (!ctx) return;
+
+  // ms threshold: above this value bar is at its minimum height
+  const SLOW_MS = 1000;
+  const MIN_H   = 6;
+
+  // Convert response_ms → bar height (0–100). Faster = taller.
+  function speed2h(ms) {
+    if (ms === null || ms === undefined) return 85; // no data → assume fast
+    return Math.max(MIN_H, Math.round(100 - (Math.min(ms, SLOW_MS) / SLOW_MS) * (100 - MIN_H)));
+  }
+
+  if (mode === 'pings') {
+    // ── Day view: one bar per individual ping ──────────────────────────
+    if (!segs.length) {
+      const c = ctx.getContext('2d');
+      c.fillStyle = '#374151';
+      c.font = '12px system-ui';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText('Данные пинга накапливаются…', ctx.clientWidth / 2, 48);
+      return;
+    }
+    new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels: segs.map(s => s.label),
+        datasets: [{
+          data: segs.map(s => speed2h(s.response_ms)),
+          backgroundColor: segs.map(s =>
+            s.cam_online ? 'rgba(16,185,129,.7)' : 'rgba(239,68,68,.7)'
+          ),
+          borderWidth: 0,
+          borderRadius: 0,
+          categoryPercentage: 1.0,
+          barPercentage:      1.0,
+        }]
+      },
+      options: {
+        animation: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              title: c => c[0].label,
+              label: c => {
+                const s = segs[c.dataIndex];
+                return [
+                  s.cam_online ? 'Камера: онлайн' : 'Камера: оффлайн',
+                  s.response_ms !== null ? `Пинг роутера: ${s.response_ms} мс` : 'Пинг: нет ответа',
+                ];
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: { color: '#374151', font: { size: 9 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 13 }
+          },
+          y: { display: false, min: 0, max: 100 }
+        },
+        maintainAspectRatio: false,
+      }
+    });
+
+  } else {
+    // ── Multi-day view: stacked bar, green(online) bottom + red(offline) top ──
+    const heights   = segs.map(s => speed2h(s.avg_ms));
+    const onlineVal = segs.map((s, i) => +(s.online_ratio  * heights[i]).toFixed(1));
+    const offlineVal= segs.map((s, i) => +((1 - s.online_ratio) * heights[i]).toFixed(1));
+
+    new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels: segs.map(s => s.label),
+        datasets: [
+          {
+            label: 'Онлайн',
+            data: onlineVal,
+            backgroundColor: 'rgba(16,185,129,.65)',
+            stack: 'a',
+            borderWidth: 0,
+            categoryPercentage: 0.85,
+            barPercentage: 0.9,
+            borderRadius: 0,
+          },
+          {
+            label: 'Оффлайн',
+            data: offlineVal,
+            backgroundColor: 'rgba(239,68,68,.6)',
+            stack: 'a',
+            borderWidth: 0,
+            categoryPercentage: 0.85,
+            barPercentage: 0.9,
+            borderRadius: { topLeft: 3, topRight: 3, bottomLeft: 0, bottomRight: 0 },
+            borderSkipped: false,
+          },
+        ]
+      },
+      options: {
+        animation: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            mode: 'index',
+            intersect: false,
+            filter: item => item.datasetIndex === 0,
+            callbacks: {
+              title: c => c[0].label,
+              label: c => {
+                const s = segs[c.dataIndex];
+                const pct = Math.round(s.online_ratio * 100);
+                return [
+                  `Онлайн: ${pct}%   Оффлайн: ${100 - pct}%`,
+                  s.downtime_min > 0 ? `Простой: ${s.downtime_min} мин` : 'Простой: нет',
+                  s.avg_ms !== null ? `Средний пинг: ${s.avg_ms} мс` : 'Пинг: нет данных',
+                ];
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            stacked: true,
+            grid: { display: false },
+            ticks: { color: '#374151', font: { size: 9 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 16 }
+          },
+          y: { display: false, stacked: true, min: 0, max: 100 }
+        },
+        maintainAspectRatio: false,
+      }
+    });
+  }
+})();
+</script>
+</body>
+</html>

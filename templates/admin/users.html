@@ -1,0 +1,119 @@
+{% extends "admin/layout.html" %}
+{% block title %}Пользователи{% endblock %}
+{% block content %}
+<div x-data="{ modal: false, editId: null, editData: {} }" class="max-w-2xl mx-auto">
+
+  <div class="flex items-center justify-between mb-5">
+    <div>
+      <h1 class="text-xl font-bold text-white">Пользователи</h1>
+      <p class="text-slate-500 text-xs mt-0.5">{{ users|length }} учётных записей</p>
+    </div>
+    <button @click="modal=true; editId=null; editData={role:'viewer'}" class="btn btn-primary">+ Добавить</button>
+  </div>
+
+  <div class="card overflow-hidden">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="text-slate-500 text-xs border-b border-slate-700 bg-slate-800/40">
+          <th class="text-left p-3">Логин</th>
+          <th class="text-left p-3">Роль</th>
+          <th class="p-3 w-36"></th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-800">
+        {% for u in users %}
+        <tr class="hover:bg-slate-800/30 transition">
+          <td class="p-3 text-white font-medium">
+            {{ u.username }}
+            {% if u.id == request.state.user.user_id %}
+            <span class="text-slate-500 text-xs ml-1">(вы)</span>
+            {% endif %}
+          </td>
+          <td class="p-3">
+            {% if u.role == 'admin' %}
+            <span style="display:inline-block;border-radius:9999px;font-size:.65rem;font-weight:600;padding:2px 8px;background:#312e81;color:#a5b4fc">Админ</span>
+            {% else %}
+            <span style="display:inline-block;border-radius:9999px;font-size:.65rem;font-weight:600;padding:2px 8px;background:#1e293b;color:#64748b;border:1px solid #334155">Просмотр</span>
+            {% endif %}
+          </td>
+          <td class="p-3">
+            <div class="flex items-center justify-end gap-2">
+              <button data-uid="{{ u.id }}"
+                      data-uname="{{ u.username }}"
+                      data-role="{{ u.role }}"
+                      @click="modal=true; editId=+$el.dataset.uid; editData={username: $el.dataset.uname, role: $el.dataset.role}"
+                      class="btn btn-ghost py-1 px-2.5">Изм.</button>
+              {% if u.id != request.state.user.user_id %}
+              <form method="post" action="/admin/users/{{ u.id }}/delete"
+                    onsubmit="return confirm('Удалить пользователя «{{ u.username }}»?')">
+                <button type="submit" class="btn btn-danger py-1 px-2.5">Удал.</button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="3" class="p-6 text-center text-slate-500">Нет пользователей</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Modal -->
+  <div x-show="modal" x-cloak class="modal-overlay" @click.self="modal=false">
+    <div class="modal-box" @click.stop>
+      <h2 class="text-white font-semibold mb-4" x-text="editId ? 'Изменить пользователя' : 'Новый пользователь'"></h2>
+
+      <!-- Add form -->
+      <form x-show="!editId" method="post" action="/admin/users/add" class="space-y-3">
+        <div>
+          <label class="text-slate-400 text-xs mb-1 block">Логин <span class="text-red-400">*</span></label>
+          <input type="text" name="username" required placeholder="username">
+        </div>
+        <div>
+          <label class="text-slate-400 text-xs mb-1 block">Пароль <span class="text-red-400">*</span></label>
+          <input type="password" name="password" required placeholder="••••••••">
+        </div>
+        <div>
+          <label class="text-slate-400 text-xs mb-1 block">Роль</label>
+          <select name="role">
+            <option value="viewer">Просмотр</option>
+            <option value="admin">Администратор</option>
+          </select>
+        </div>
+        <div class="flex gap-2 pt-2">
+          <button type="submit" class="btn btn-primary flex-1">Создать</button>
+          <button type="button" @click="modal=false" class="btn btn-ghost flex-1">Отмена</button>
+        </div>
+      </form>
+
+      <!-- Edit form -->
+      <template x-if="editId">
+        <form :action="'/admin/users/'+editId+'/edit'" method="post" class="space-y-3">
+          <div>
+            <label class="text-slate-400 text-xs mb-1 block">Логин</label>
+            <input type="text" :value="editData.username" disabled
+                   class="opacity-50 cursor-not-allowed">
+          </div>
+          <div>
+            <label class="text-slate-400 text-xs mb-1 block">Новый пароль <span class="text-slate-500">(оставьте пустым чтобы не менять)</span></label>
+            <input type="password" name="password" placeholder="••••••••">
+          </div>
+          <div>
+            <label class="text-slate-400 text-xs mb-1 block">Роль</label>
+            <select name="role">
+              <option value="viewer" :selected="editData.role==='viewer'">Просмотр</option>
+              <option value="admin" :selected="editData.role==='admin'">Администратор</option>
+            </select>
+          </div>
+          <div class="flex gap-2 pt-2">
+            <button type="submit" class="btn btn-primary flex-1">Сохранить</button>
+            <button type="button" @click="modal=false" class="btn btn-ghost flex-1">Отмена</button>
+          </div>
+        </form>
+      </template>
+    </div>
+  </div>
+
+</div>
+{% endblock %}

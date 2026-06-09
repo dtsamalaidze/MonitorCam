@@ -1,0 +1,167 @@
+{% extends "admin/layout.html" %}
+{% block title %}Регистраторы{% endblock %}
+{% block content %}
+<div x-data="{ modal: false, editId: null, editData: {} }" class="max-w-7xl mx-auto">
+
+  <div class="flex items-center justify-between mb-5">
+    <div>
+      <h1 class="text-xl font-bold text-white">Регистраторы</h1>
+      <p class="text-slate-500 text-xs mt-0.5">{{ nvrs|length }} устройств</p>
+    </div>
+    {% if request.state.user.role == 'admin' %}
+    <button @click="modal=true; editId=null; editData={port:80,rtsp_port:554,user:'viewer',model:'hikvision_isapi',enabled:true}" class="btn btn-primary">+ Добавить регистратор</button>
+    {% endif %}
+  </div>
+
+  <div class="card overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="text-slate-500 text-xs border-b border-slate-700 bg-slate-800/40">
+            <th class="text-left p-3">Название</th>
+            <th class="text-left p-3">Адрес : HTTP : RTSP</th>
+            <th class="text-left p-3">Логин</th>
+            <th class="text-left p-3">Модель</th>
+            <th class="text-center p-3 w-20">Камер</th>
+            <th class="text-left p-3">Последний опрос</th>
+            <th class="text-center p-3 w-24">Статус</th>
+            <th class="p-3 w-32"></th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800">
+          {% for n in nvrs %}
+          <tr class="hover:bg-slate-800/30 transition {% if not n.enabled %}opacity-50{% endif %}">
+            <td class="p-3 text-white font-medium">{{ n.name }}</td>
+            <td class="p-3 font-mono text-xs text-slate-300">{{ n.host }}:{{ n.port }} / {{ n.rtsp_port }}</td>
+            <td class="p-3 text-slate-400 text-xs">{{ n.user }}</td>
+            <td class="p-3 text-slate-400 text-xs">{{ n.model }}</td>
+            <td class="p-3 text-center text-slate-300">{{ n.cam_count }}</td>
+            <td class="p-3 text-slate-500 text-xs whitespace-nowrap">{{ n.last_seen_str or '—' }}</td>
+            <td class="p-3 text-center">
+              {% if n.enabled %}
+              <span class="badge bg-emerald-900/60 text-emerald-400">Включён</span>
+              {% else %}
+              <span class="badge bg-slate-700 text-slate-400">Откл.</span>
+              {% endif %}
+            </td>
+            <td class="p-3">
+              {% if request.state.user.role == 'admin' %}
+              <div class="flex items-center justify-end gap-2">
+                <button @click="modal=true; editId={{ n.id }}; editData={{ {'name':n.name,'host':n.host,'port':n.port,'rtsp_port':n.rtsp_port,'user':n.user,'password':n.password,'model':n.model,'enabled':n.enabled}|tojson }}" class="btn btn-ghost py-1 px-2">Изм.</button>
+                <form method="post" action="/admin/nvrs/{{ n.id }}/delete" onsubmit="return confirm('Удалить «{{ n.name }}» и все его камеры?')">
+                  <button type="submit" class="btn btn-danger py-1 px-2">Удал.</button>
+                </form>
+              </div>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="8" class="p-6 text-center text-slate-500">Регистраторы не добавлены</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div x-show="modal" x-cloak class="modal-overlay" @click.self="modal=false">
+    <div class="modal-box" @click.stop>
+      <h2 class="text-white font-semibold mb-4" x-text="editId ? 'Изменить регистратор' : 'Новый регистратор'"></h2>
+
+      <form x-show="!editId" method="post" action="/admin/nvrs/add" class="space-y-3">
+        <div>
+          <label class="text-slate-400 text-xs mb-1 block">Название <span class="text-red-400">*</span></label>
+          <input type="text" name="name" required placeholder="NVR-Москва">
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <div class="col-span-2">
+            <label class="text-slate-400 text-xs mb-1 block">IP-адрес <span class="text-red-400">*</span></label>
+            <input type="text" name="host" required placeholder="192.168.1.100">
+          </div>
+          <div>
+            <label class="text-slate-400 text-xs mb-1 block">HTTP-порт</label>
+            <input type="number" name="port" value="80" min="1" max="65535">
+          </div>
+        </div>
+        <div>
+          <label class="text-slate-400 text-xs mb-1 block">RTSP-порт</label>
+          <input type="number" name="rtsp_port" value="554" min="1" max="65535">
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="text-slate-400 text-xs mb-1 block">Логин</label>
+            <input type="text" name="user" value="viewer">
+          </div>
+          <div>
+            <label class="text-slate-400 text-xs mb-1 block">Пароль <span class="text-red-400">*</span></label>
+            <input type="password" name="password" required>
+          </div>
+        </div>
+        <div>
+          <label class="text-slate-400 text-xs mb-1 block">Модель</label>
+          <select name="model">
+            <option value="hikvision_isapi">Hikvision ISAPI</option>
+          </select>
+        </div>
+        <div class="flex items-center gap-2">
+          <input type="checkbox" name="enabled" value="1" checked id="add-en" style="width:16px;height:16px;flex-shrink:0">
+          <label for="add-en" class="text-slate-300 text-sm cursor-pointer">Включён</label>
+        </div>
+        <div class="flex gap-2 pt-2">
+          <button type="submit" class="btn btn-primary flex-1">Сохранить</button>
+          <button type="button" @click="modal=false" class="btn btn-ghost flex-1">Отмена</button>
+        </div>
+      </form>
+
+      <template x-if="editId">
+        <form :action="'/admin/nvrs/'+editId+'/edit'" method="post" class="space-y-3">
+          <div>
+            <label class="text-slate-400 text-xs mb-1 block">Название <span class="text-red-400">*</span></label>
+            <input type="text" name="name" :value="editData.name" required>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div class="col-span-2">
+              <label class="text-slate-400 text-xs mb-1 block">IP-адрес <span class="text-red-400">*</span></label>
+              <input type="text" name="host" :value="editData.host" required placeholder="192.168.1.100">
+            </div>
+            <div>
+              <label class="text-slate-400 text-xs mb-1 block">HTTP-порт</label>
+              <input type="number" name="port" :value="editData.port" min="1" max="65535">
+            </div>
+          </div>
+          <div>
+            <label class="text-slate-400 text-xs mb-1 block">RTSP-порт</label>
+            <input type="number" name="rtsp_port" :value="editData.rtsp_port" min="1" max="65535">
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="text-slate-400 text-xs mb-1 block">Логин</label>
+              <input type="text" name="user" :value="editData.user">
+            </div>
+            <div>
+              <label class="text-slate-400 text-xs mb-1 block">Пароль <span class="text-red-400">*</span></label>
+              <input type="password" name="password" :value="editData.password" required>
+            </div>
+          </div>
+          <div>
+            <label class="text-slate-400 text-xs mb-1 block">Модель</label>
+            <select name="model">
+              <option value="hikvision_isapi" :selected="editData.model==='hikvision_isapi'">Hikvision ISAPI</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-2">
+            <input type="checkbox" name="enabled" value="1" :checked="editData.enabled" id="edit-en" style="width:16px;height:16px;flex-shrink:0">
+            <label for="edit-en" class="text-slate-300 text-sm cursor-pointer">Включён</label>
+          </div>
+          <div class="flex gap-2 pt-2">
+            <button type="submit" class="btn btn-primary flex-1">Сохранить</button>
+            <button type="button" @click="modal=false" class="btn btn-ghost flex-1">Отмена</button>
+          </div>
+        </form>
+      </template>
+    </div>
+  </div>
+
+</div>
+{% endblock %}

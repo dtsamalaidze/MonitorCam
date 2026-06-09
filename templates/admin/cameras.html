@@ -1,0 +1,189 @@
+{% extends "admin/layout.html" %}
+{% block title %}Камеры{% endblock %}
+{% block content %}
+<div x-data="camFilter()" class="max-w-7xl mx-auto">
+
+  <div class="flex items-center justify-between mb-4">
+    <div>
+      <h1 class="text-xl font-bold text-white">Камеры</h1>
+      <p class="text-slate-500 text-xs mt-0.5">Назначение филиалов и исключение из мониторинга</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <span class="text-slate-400 text-sm"><span x-text="visible"></span> / {{ cams|length }}</span>
+      <a href="/export/cameras.xlsx" class="btn btn-ghost py-1 px-2.5 text-xs">⬇ Excel</a>
+    </div>
+  </div>
+
+  <!-- Filters -->
+  <div class="card px-4 py-3 mb-4 space-y-2">
+    <div class="flex flex-wrap items-center gap-3">
+
+      <!-- Search -->
+      <div class="flex items-center gap-2 flex-1 min-w-48">
+        <svg class="w-3.5 h-3.5 text-slate-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z"/></svg>
+        <input x-model="search" type="text" placeholder="Название, канал, IP роутера…"
+               class="bg-transparent outline-none text-xs placeholder-slate-600 flex-1" style="border:none;padding:0">
+        <button x-show="search" @click="search=''" class="text-slate-500 hover:text-slate-300 text-xs">✕</button>
+      </div>
+
+      <div class="h-4 w-px bg-slate-700 hidden sm:block"></div>
+
+      <!-- Status -->
+      <div class="flex items-center gap-1 text-xs">
+        <span class="text-slate-500 mr-0.5">Статус:</span>
+        <button @click="status='all'"     :class="status==='all'     ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Все</button>
+        <button @click="status='online'"  :class="status==='online'  ? 'bg-emerald-700 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Онлайн</button>
+        <button @click="status='offline'" :class="status==='offline' ? 'bg-red-700 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Оффлайн</button>
+      </div>
+
+      <div class="h-4 w-px bg-slate-700 hidden sm:block"></div>
+
+      <!-- Excluded -->
+      <div class="flex items-center gap-1 text-xs">
+        <span class="text-slate-500 mr-0.5">Показать:</span>
+        <button @click="excl='all'"      :class="excl==='all'      ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Все</button>
+        <button @click="excl='active'"   :class="excl==='active'   ? 'bg-emerald-700 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Активные</button>
+        <button @click="excl='excluded'" :class="excl==='excluded' ? 'bg-slate-500 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Исключённые</button>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-3">
+
+      <!-- NVR -->
+      <div class="flex items-center gap-1 flex-wrap text-xs">
+        <span class="text-slate-500 mr-0.5">NVR:</span>
+        <button @click="nvr=''" :class="nvr==='' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Все</button>
+        {% for n in nvrs %}
+        <button @click='nvr={{ n|tojson }}' :class='nvr==={{ n|tojson }} ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"' class="px-2.5 py-1 rounded-full transition">{{ n }}</button>
+        {% endfor %}
+      </div>
+
+      <div class="h-4 w-px bg-slate-700 hidden sm:block"></div>
+
+      <!-- Branch -->
+      <div class="flex items-center gap-2 text-xs">
+        <span class="text-slate-500">Филиал:</span>
+        <button @click="branch='all'"  :class="branch==='all'  ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Все</button>
+        <button @click="branch='none'" :class="branch==='none' ? 'bg-amber-700 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Без филиала</button>
+        <select x-model="branch" class="text-xs" style="padding:3px 8px;max-width:200px">
+          <option value="all">— выбрать филиал —</option>
+          {% for br in branches %}
+          <option value="{{ br.id }}">{{ br.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Table -->
+  <div class="card overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="text-slate-500 text-xs border-b border-slate-700 bg-slate-800/40">
+            <th class="p-3 w-8"></th>
+            <th class="text-left p-3">NVR</th>
+            <th class="text-left p-3">Канал</th>
+            <th class="text-left p-3">Название</th>
+            <th class="text-left p-3">IP роутера</th>
+            <th class="text-left p-3 min-w-48">Филиал</th>
+            <th class="text-center p-3 w-28">Исключить</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/60">
+          {% for cam in cams %}
+          <tr class="hover:bg-slate-800/30 transition {% if cam.excluded %}opacity-40{% endif %}"
+              x-show='matches({{ {
+                "nvr":      cam.nvr_name,
+                "text":     cam.name ~ " " ~ cam.channel_id ~ " " ~ (cam.router_ip or ""),
+                "excluded": cam.excluded,
+                "online":   cam.is_online,
+                "branch":   cam.branch_id|string if cam.branch_id else "none"
+              }|tojson }})'>
+            <td class="p-3">
+              <span class="w-2 h-2 rounded-full inline-block
+                {% if cam.excluded %}bg-slate-600{% elif cam.is_online %}bg-emerald-400{% else %}bg-red-500{% endif %}"></span>
+            </td>
+            <td class="p-3 text-slate-400 text-xs whitespace-nowrap">{{ cam.nvr_name }}</td>
+            <td class="p-3 font-mono text-xs text-slate-400">{{ cam.channel_id }}</td>
+            <td class="p-3 text-xs">
+              <a href="/cameras/{{ cam.id }}/stats" class="text-white hover:text-indigo-400 transition">{{ cam.name }}</a>
+              {% if not cam.is_online and cam.detect_label %}
+              <div class="text-red-400 text-xs">{{ cam.detect_label }}</div>
+              {% endif %}
+            </td>
+            <td class="p-3 font-mono text-xs text-slate-500">{{ cam.router_ip or '—' }}</td>
+            <td class="p-3">
+              {% if request.state.user.role == 'admin' %}
+              <form method="post" action="/admin/cameras/{{ cam.id }}/branch">
+                <select name="branch_id" onchange="this.form.submit()" class="text-xs" style="padding:3px 6px">
+                  <option value="">— без филиала —</option>
+                  {% for br in branches %}
+                  <option value="{{ br.id }}" {% if cam.branch_id == br.id %}selected{% endif %}>{{ br.name }}</option>
+                  {% endfor %}
+                </select>
+              </form>
+              {% else %}
+              <span class="text-slate-400 text-xs">
+                {% for br in branches %}{% if cam.branch_id == br.id %}{{ br.name }}{% endif %}{% endfor %}
+                {% if not cam.branch_id %}—{% endif %}
+              </span>
+              {% endif %}
+            </td>
+            <td class="p-3 text-center">
+              {% if request.state.user.role == 'admin' %}
+              <form method="post" action="/admin/cameras/{{ cam.id }}/exclude">
+                <input type="hidden" name="excluded" value="{{ '0' if cam.excluded else '1' }}">
+                <button type="submit" class="text-xs px-2.5 py-1 rounded-full transition
+                  {% if cam.excluded %}bg-slate-700 text-slate-300 hover:bg-slate-600
+                  {% else %}bg-slate-800 text-slate-500 hover:bg-red-900/50 hover:text-red-400{% endif %}">
+                  {{ 'Включить' if cam.excluded else 'Исключить' }}
+                </button>
+              </form>
+              {% else %}
+              <span class="text-xs text-slate-600">{{ 'Исключена' if cam.excluded else '—' }}</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const CAMS = [
+  {% for cam in cams %}
+  {
+    nvr:      {{ cam.nvr_name|tojson }},
+    text:     {{ (cam.name ~ ' ' ~ cam.channel_id ~ ' ' ~ (cam.router_ip or ''))|tojson }},
+    excluded: {{ 'true' if cam.excluded else 'false' }},
+    online:   {{ 'true' if cam.is_online else 'false' }},
+    branch:   {{ (cam.branch_id|string if cam.branch_id else 'none')|tojson }}
+  }{% if not loop.last %},{% endif %}
+  {% endfor %}
+];
+
+function camFilter() {
+  return {
+    search: '', nvr: '', excl: 'all', status: 'all', branch: 'all',
+
+    matches(c) {
+      if (this.nvr    && c.nvr    !== this.nvr)    return false;
+      if (this.excl === 'active'   &&  c.excluded) return false;
+      if (this.excl === 'excluded' && !c.excluded) return false;
+      if (this.status === 'online'  && !c.online)  return false;
+      if (this.status === 'offline' &&  c.online)  return false;
+      if (this.branch === 'none' && c.branch !== 'none') return false;
+      if (this.branch !== 'all' && this.branch !== 'none' && c.branch !== this.branch) return false;
+      if (this.search && !c.text.toLowerCase().includes(this.search.toLowerCase())) return false;
+      return true;
+    },
+    get visible() { return CAMS.filter(c => this.matches(c)).length; }
+  };
+}
+</script>
+{% endblock %}

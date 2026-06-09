@@ -1,0 +1,473 @@
+{% extends "admin/layout.html" %}
+{% block title %}Филиалы{% endblock %}
+{% block content %}
+<div x-data="branchApp()" class="max-w-5xl mx-auto">
+
+  <div class="flex items-center justify-between mb-4">
+    <div>
+      <h1 class="text-xl font-bold text-white">Филиалы</h1>
+      <p class="text-slate-500 text-xs mt-0.5"><span x-text="visible"></span> / {{ branches|length }} записей</p>
+    </div>
+    {% if request.state.user.role == 'admin' %}
+    <button @click="addModal=true" class="btn btn-primary">+ Добавить филиал</button>
+    {% endif %}
+  </div>
+
+  <!-- Filters -->
+  <div class="card px-4 py-3 mb-4 flex flex-wrap items-center gap-3">
+    <div class="flex items-center gap-2 flex-1 min-w-48">
+      <svg class="w-3.5 h-3.5 text-slate-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z"/>
+      </svg>
+      <input x-model="search" type="text" placeholder="Название или адрес…"
+             class="bg-transparent outline-none text-xs placeholder-slate-600 flex-1" style="border:none;padding:0">
+      <button x-show="search" @click="search=''" class="text-slate-500 hover:text-slate-300 text-xs">✕</button>
+    </div>
+
+    <div class="h-4 w-px bg-slate-700 hidden sm:block"></div>
+
+    <div class="flex items-center gap-1 text-xs">
+      <span class="text-slate-500 mr-0.5">Камеры:</span>
+      <button @click="camFilter='all'"     :class="camFilter==='all'     ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Все</button>
+      <button @click="camFilter='offline'" :class="camFilter==='offline' ? 'bg-red-700 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Есть оффлайн</button>
+      <button @click="camFilter='online'"  :class="camFilter==='online'  ? 'bg-emerald-700 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Все онлайн</button>
+      <button @click="camFilter='none'"    :class="camFilter==='none'    ? 'bg-slate-500 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Без камер</button>
+    </div>
+
+    <div class="h-4 w-px bg-slate-700 hidden sm:block"></div>
+
+    <div class="flex items-center gap-1 text-xs">
+      <span class="text-slate-500 mr-0.5">Роутер:</span>
+      <button @click="rtrFilter='all'"     :class="rtrFilter==='all'     ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Все</button>
+      <button @click="rtrFilter='offline'" :class="rtrFilter==='offline' ? 'bg-amber-700 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Недоступен</button>
+      <button @click="rtrFilter='online'"  :class="rtrFilter==='online'  ? 'bg-emerald-700 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Доступен</button>
+      <button @click="rtrFilter='none'"    :class="rtrFilter==='none'    ? 'bg-slate-500 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Без роутера</button>
+    </div>
+  </div>
+
+  <div class="card overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="text-slate-500 text-xs border-b border-slate-700 bg-slate-800/40">
+            <th class="text-left p-3">Название</th>
+            <th class="text-left p-3">Адрес</th>
+            <th class="text-center p-3 w-20">Камер</th>
+            <th class="text-center p-3 w-20">Онлайн</th>
+            <th class="text-center p-3 w-24">Роутеров</th>
+            <th class="p-3 w-44"></th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800">
+          {% for br in branches %}
+          <tr class="hover:bg-slate-800/30 transition cursor-pointer"
+              x-data="{ editing: false }"
+              x-show="matches({{ loop.index0 }})"
+              @click="openContactsById({{ br.id }})">
+
+            <td class="p-3">
+              <span x-show="!editing" class="text-white font-medium">{{ br.name }}</span>
+              <div x-show="editing" x-cloak @click.stop>
+                <input type="text" id="name-{{ br.id }}" value="{{ br.name }}" class="w-full">
+              </div>
+            </td>
+
+            <td class="p-3">
+              <span x-show="!editing" class="text-slate-400 text-xs">{{ br.address }}</span>
+              <div x-show="editing" x-cloak @click.stop>
+                <input type="text" id="addr-{{ br.id }}" value="{{ br.address }}" class="w-full">
+              </div>
+            </td>
+
+            <td class="p-3 text-center text-slate-300">{{ br.cam_total }}</td>
+
+            <td class="p-3 text-center {% if br.cam_online == br.cam_total and br.cam_total > 0 %}text-emerald-400{% elif br.cam_offline > 0 %}text-red-400{% else %}text-slate-500{% endif %}">
+              {{ br.cam_online }}
+            </td>
+
+            <td class="p-3 text-center text-slate-400">{{ br.rtr_count }}</td>
+
+            <td class="p-3" @click.stop>
+              {% if request.state.user.role == 'admin' %}
+              <div x-show="!editing" class="flex items-center justify-end gap-1.5">
+                <button @click="openContactsById({{ br.id }})"
+                        class="btn btn-ghost py-1 px-2" title="Контакты">
+                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                          d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
+                  </svg>
+                </button>
+                <a href="/admin/branches/{{ br.id }}" class="btn btn-primary py-1 px-2.5">Управлять</a>
+                <button @click="editing=true" class="btn btn-ghost py-1 px-2.5">Изм.</button>
+                <form method="post" action="/admin/branches/{{ br.id }}/delete" @click.stop
+                      data-name="{{ br.name }}"
+                      onsubmit="return confirm('Удалить филиал «' + this.dataset.name + '»?')">
+                  <button type="submit" class="btn btn-danger py-1 px-2.5">Удал.</button>
+                </form>
+              </div>
+              <div x-show="editing" x-cloak class="flex items-center justify-end gap-2">
+                <form method="post" action="/admin/branches/{{ br.id }}/edit"
+                      @submit.prevent="(() => { const f=document.createElement('form'); f.method='post'; f.action='/admin/branches/{{ br.id }}/edit'; const n=document.createElement('input'); n.name='name'; n.value=document.getElementById('name-{{ br.id }}').value; f.appendChild(n); const a=document.createElement('input'); a.name='address'; a.value=document.getElementById('addr-{{ br.id }}').value; f.appendChild(a); document.body.appendChild(f); f.submit(); })()">
+                  <button type="submit" class="btn btn-primary py-1 px-2.5">Сохранить</button>
+                </form>
+                <button type="button" @click="editing=false" class="btn btn-ghost py-1 px-2.5">Отмена</button>
+              </div>
+              {% else %}
+              <div class="flex items-center justify-end">
+                <a href="/admin/branches/{{ br.id }}" class="btn btn-primary py-1 px-2.5">Управлять</a>
+              </div>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="6" class="p-6 text-center text-slate-500">Филиалы не добавлены</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ── Add branch modal ─────────────────────────────────────────────────────── -->
+  <div x-show="addModal" x-cloak class="modal-overlay" @click.self="addModal=false">
+    <div class="modal-box" @click.stop>
+      <h2 class="text-white font-semibold mb-4">Новый филиал</h2>
+      <form method="post" action="/admin/branches/add" class="space-y-3">
+        <div>
+          <label class="text-slate-400 text-xs mb-1 block">Название <span class="text-red-400">*</span></label>
+          <input type="text" name="name" required placeholder="Новосибирск">
+        </div>
+        <div>
+          <label class="text-slate-400 text-xs mb-1 block">Адрес</label>
+          <input type="text" name="address" placeholder="ул. Ленина, 1">
+        </div>
+        <div class="flex gap-2 pt-2">
+          <button type="submit" class="btn btn-primary flex-1">Сохранить</button>
+          <button type="button" @click="addModal=false" class="btn btn-ghost flex-1">Отмена</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ── Contacts drawer ──────────────────────────────────────────────────────── -->
+  <!-- Backdrop -->
+  <div x-show="drawer.open" x-cloak
+       x-transition:enter="transition duration-200" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100"
+       x-transition:leave="transition duration-150" x-transition:leave-start="opacity-100" x-transition:leave-end="opacity-0"
+       class="fixed inset-0 z-30"
+       style="background:rgba(0,0,0,.45);backdrop-filter:blur(3px)"
+       @click="closeDrawer()">
+  </div>
+
+  <!-- Panel -->
+  <div x-show="drawer.open" x-cloak
+       x-transition:enter="transition duration-250 ease-out"
+       x-transition:enter-start="translate-x-full"
+       x-transition:enter-end="translate-x-0"
+       x-transition:leave="transition duration-200 ease-in"
+       x-transition:leave-start="translate-x-0"
+       x-transition:leave-end="translate-x-full"
+       class="fixed right-0 top-0 bottom-0 z-40 w-full sm:w-96 flex flex-col"
+       style="background:#0d1525;border-left:1px solid rgba(255,255,255,.08);box-shadow:-20px 0 60px rgba(0,0,0,.5)"
+       @click.stop>
+
+    <!-- Header -->
+    <div class="flex items-start justify-between p-5 border-b" style="border-color:rgba(255,255,255,.07)">
+      <div class="flex-1 min-w-0">
+        <div class="text-xs font-semibold text-indigo-400 uppercase tracking-widest mb-1">Контакты</div>
+        <div class="text-white font-bold text-base truncate" x-text="drawer.branchName"></div>
+        <div class="text-slate-500 text-xs truncate mt-0.5" x-text="drawer.branchAddress || '—'"></div>
+      </div>
+      <button @click="closeDrawer()"
+              class="ml-3 flex-shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-300 hover:bg-slate-700 transition">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Body: contact list -->
+    <div class="flex-1 overflow-y-auto p-4 space-y-2">
+
+      <!-- Loading -->
+      <div x-show="drawer.loading" class="text-center py-10 text-slate-500 text-sm">Загрузка…</div>
+
+      <!-- Empty -->
+      <div x-show="!drawer.loading && drawer.contacts.length === 0 && !drawer.addingNew"
+           class="text-center py-10 text-slate-600 text-sm">
+        <div class="text-3xl mb-2">👤</div>
+        Контакты не добавлены
+      </div>
+
+      <!-- Contact cards -->
+      <template x-for="c in drawer.contacts" :key="c.id">
+        <div class="rounded-xl p-3.5 space-y-2"
+             style="background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07)">
+
+          <!-- View mode -->
+          <div x-show="c._editing !== true">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex-1 min-w-0">
+                <div class="text-white text-sm font-medium truncate" x-text="c.name"></div>
+                <div x-show="c.telegram"
+                     class="text-indigo-400 text-xs mt-0.5 truncate"
+                     x-text="c.telegram.startsWith('@') ? c.telegram : '@' + c.telegram"></div>
+                <div x-show="!c.telegram" class="text-slate-600 text-xs mt-0.5">Telegram не указан</div>
+              </div>
+              {% if request.state.user.role == 'admin' %}
+              <div class="flex gap-1 flex-shrink-0">
+                <button @click="startEdit(c)"
+                        class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-300 hover:bg-slate-700 transition">
+                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                          d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+                  </svg>
+                </button>
+                <button @click="deleteContact(c)"
+                        class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-600 hover:text-red-400 hover:bg-red-900/20 transition">
+                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                          d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                  </svg>
+                </button>
+              </div>
+              {% endif %}
+            </div>
+          </div>
+
+          <!-- Edit mode -->
+          <div x-show="c._editing === true" x-cloak>
+            <div class="space-y-2">
+              <div>
+                <label class="text-slate-500 text-xs mb-1 block">ФИО <span class="text-red-400">*</span></label>
+                <input type="text" x-model="c._eName" placeholder="Иванов Иван Иванович"
+                       @keydown.enter="saveEdit(c)" @keydown.escape="cancelEdit(c)">
+              </div>
+              <div>
+                <label class="text-slate-500 text-xs mb-1 block">Telegram</label>
+                <input type="text" x-model="c._eTg" placeholder="@username"
+                       @keydown.enter="saveEdit(c)" @keydown.escape="cancelEdit(c)">
+              </div>
+              <div x-show="c._err" class="text-red-400 text-xs" x-text="c._err"></div>
+              <div class="flex gap-2 pt-1">
+                <button @click="saveEdit(c)" :disabled="c._saving"
+                        class="btn btn-primary flex-1 py-1.5 text-xs">
+                  <span x-show="!c._saving">Сохранить</span>
+                  <span x-show="c._saving" x-cloak>…</span>
+                </button>
+                <button @click="cancelEdit(c)" class="btn btn-ghost flex-1 py-1.5 text-xs">Отмена</button>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </template>
+
+      <!-- New contact form -->
+      <div x-show="drawer.addingNew" x-cloak
+           class="rounded-xl p-3.5 space-y-2"
+           style="background:rgba(99,102,241,.06);border:1px solid rgba(99,102,241,.2)">
+        <div class="text-indigo-400 text-xs font-semibold mb-2">Новый контакт</div>
+        <div>
+          <label class="text-slate-500 text-xs mb-1 block">ФИО <span class="text-red-400">*</span></label>
+          <input type="text" x-model="drawer.newName" placeholder="Иванов Иван Иванович"
+                 @keydown.enter="saveNew()" @keydown.escape="drawer.addingNew=false"
+                 x-ref="newNameInput">
+        </div>
+        <div>
+          <label class="text-slate-500 text-xs mb-1 block">Telegram</label>
+          <input type="text" x-model="drawer.newTg" placeholder="@username"
+                 @keydown.enter="saveNew()" @keydown.escape="drawer.addingNew=false">
+        </div>
+        <div x-show="drawer.newErr" class="text-red-400 text-xs" x-text="drawer.newErr"></div>
+        <div class="flex gap-2 pt-1">
+          <button @click="saveNew()" :disabled="drawer.saving"
+                  class="btn btn-primary flex-1 py-1.5 text-xs">
+            <span x-show="!drawer.saving">Добавить</span>
+            <span x-show="drawer.saving" x-cloak>…</span>
+          </button>
+          <button @click="drawer.addingNew=false" class="btn btn-ghost flex-1 py-1.5 text-xs">Отмена</button>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Footer -->
+    {% if request.state.user.role == 'admin' %}
+    <div class="p-4 border-t" style="border-color:rgba(255,255,255,.07)">
+      <button @click="startNew()"
+              :disabled="drawer.addingNew"
+              class="btn btn-primary w-full justify-center">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+        </svg>
+        Добавить контакт
+      </button>
+    </div>
+    {% endif %}
+  </div>
+
+</div>
+
+<script>
+const BRANCHES = [
+  {% for br in branches %}
+  {
+    id:         {{ br.id }},
+    name:       {{ br.name|tojson }},
+    address:    {{ br.address|tojson }},
+    camTotal:   {{ br.cam_total }},
+    camOnline:  {{ br.cam_online }},
+    camOffline: {{ br.cam_offline }},
+    rtrCount:   {{ br.rtr_count }},
+    rtrOnline:  {{ br.rtr_online }},
+    rtrOffline: {{ br.rtr_offline }}
+  }{% if not loop.last %},{% endif %}
+  {% endfor %}
+];
+
+function branchApp() {
+  return {
+    search: '', camFilter: 'all', rtrFilter: 'all', addModal: false,
+
+    drawer: {
+      open:        false,
+      branchId:    null,
+      branchName:  '',
+      branchAddress: '',
+      contacts:    [],
+      loading:     false,
+      addingNew:   false,
+      newName:     '',
+      newTg:       '',
+      newErr:      '',
+      saving:      false,
+    },
+
+    matches(idx) {
+      const b = BRANCHES[idx];
+      if (!b) return false;
+      const q = this.search.toLowerCase();
+      if (q && !b.name.toLowerCase().includes(q) && !b.address.toLowerCase().includes(q)) return false;
+      if (this.camFilter === 'offline' && b.camOffline === 0) return false;
+      if (this.camFilter === 'online'  && (b.camOffline > 0 || b.camTotal === 0)) return false;
+      if (this.camFilter === 'none'    && b.camTotal > 0) return false;
+      if (this.rtrFilter === 'offline' && b.rtrOffline === 0) return false;
+      if (this.rtrFilter === 'online'  && b.rtrOnline === 0) return false;
+      if (this.rtrFilter === 'none'    && b.rtrCount > 0) return false;
+      return true;
+    },
+    get visible() { return BRANCHES.filter((_, i) => this.matches(i)).length; },
+
+    // ── Drawer ────────────────────────────────────────────────────────────────
+
+    openContactsById(id) {
+      const b = BRANCHES.find(x => x.id === +id);
+      if (b) this.openContacts(b.id, b.name, b.address);
+    },
+
+    openContacts(id, name, address) {
+      this.drawer.branchId      = id;
+      this.drawer.branchName    = name;
+      this.drawer.branchAddress = address;
+      this.drawer.contacts      = [];
+      this.drawer.addingNew     = false;
+      this.drawer.newName       = '';
+      this.drawer.newTg         = '';
+      this.drawer.newErr        = '';
+      this.drawer.open          = true;
+      this.loadContacts();
+    },
+
+    closeDrawer() {
+      this.drawer.open = false;
+    },
+
+    async loadContacts() {
+      this.drawer.loading = true;
+      try {
+        const r = await fetch(`/admin/branches/${this.drawer.branchId}/contacts`);
+        const data = await r.json();
+        this.drawer.contacts = data.map(c => ({ ...c, _editing: false, _eName: c.name, _eTg: c.telegram, _err: '', _saving: false }));
+      } finally {
+        this.drawer.loading = false;
+      }
+    },
+
+    startNew() {
+      this.drawer.addingNew = true;
+      this.drawer.newName   = '';
+      this.drawer.newTg     = '';
+      this.drawer.newErr    = '';
+      this.$nextTick(() => this.$refs.newNameInput && this.$refs.newNameInput.focus());
+    },
+
+    async saveNew() {
+      const name = this.drawer.newName.trim();
+      if (!name) { this.drawer.newErr = 'Введите ФИО'; return; }
+      this.drawer.saving = true;
+      this.drawer.newErr = '';
+      try {
+        const r = await fetch(`/admin/branches/${this.drawer.branchId}/contacts`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ name, telegram: this.drawer.newTg.trim() }),
+        });
+        const data = await r.json();
+        if (!r.ok) { this.drawer.newErr = data.error || 'Ошибка'; return; }
+        this.drawer.contacts.push({ ...data, _editing: false, _eName: data.name, _eTg: data.telegram, _err: '', _saving: false });
+        this.drawer.addingNew = false;
+        this.drawer.newName   = '';
+        this.drawer.newTg     = '';
+      } finally {
+        this.drawer.saving = false;
+      }
+    },
+
+    startEdit(c) {
+      // cancel other edits
+      this.drawer.contacts.forEach(x => { if (x !== c) { x._editing = false; } });
+      c._eName   = c.name;
+      c._eTg     = c.telegram;
+      c._err     = '';
+      c._editing = true;
+    },
+
+    cancelEdit(c) {
+      c._editing = false;
+      c._err     = '';
+    },
+
+    async saveEdit(c) {
+      const name = c._eName.trim();
+      if (!name) { c._err = 'Введите ФИО'; return; }
+      c._saving = true;
+      c._err    = '';
+      try {
+        const r = await fetch(`/admin/branches/${this.drawer.branchId}/contacts/${c.id}`, {
+          method: 'PUT',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ name, telegram: c._eTg.trim() }),
+        });
+        const data = await r.json();
+        if (!r.ok) { c._err = data.error || 'Ошибка'; return; }
+        c.name     = data.name;
+        c.telegram = data.telegram;
+        c._editing = false;
+      } finally {
+        c._saving = false;
+      }
+    },
+
+    async deleteContact(c) {
+      if (!confirm(`Удалить контакт «${c.name}»?`)) return;
+      const r = await fetch(`/admin/branches/${this.drawer.branchId}/contacts/${c.id}`, { method: 'DELETE' });
+      if (r.ok) {
+        this.drawer.contacts = this.drawer.contacts.filter(x => x.id !== c.id);
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

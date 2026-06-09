@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Дашборд — NVR Monitor</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.x/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+
+  body {
+    background: #060b18;
+    background-image:
+      radial-gradient(ellipse 80% 50% at 20% -10%, rgba(99,102,241,.18) 0%, transparent 60%),
+      radial-gradient(ellipse 60% 40% at 80% 110%, rgba(139,92,246,.12) 0%, transparent 60%);
+    min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+
+  /* Glass */
+  .glass {
+    background: rgba(255,255,255,.04);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255,255,255,.08);
+    border-radius: 16px;
+  }
+  .glass-sm {
+    background: rgba(255,255,255,.03);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255,255,255,.06);
+    border-radius: 12px;
+  }
+
+  /* Stat cards */
+  .stat-card {
+    background: rgba(255,255,255,.04);
+    backdrop-filter: blur(16px);
+    border: 1px solid rgba(255,255,255,.08);
+    border-radius: 20px;
+    transition: transform .2s, box-shadow .2s;
+    position: relative;
+    overflow: hidden;
+  }
+  .stat-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 20px;
+    opacity: 0;
+    transition: opacity .2s;
+  }
+  .stat-card:hover { transform: translateY(-2px); }
+  .stat-card:hover::before { opacity: 1; }
+
+  .stat-glow-green { box-shadow: 0 0 0 1px rgba(16,185,129,.2), 0 4px 24px rgba(16,185,129,.08); }
+  .stat-glow-red   { box-shadow: 0 0 0 1px rgba(239,68,68,.2),  0 4px 24px rgba(239,68,68,.08); }
+  .stat-glow-indigo{ box-shadow: 0 0 0 1px rgba(99,102,241,.2), 0 4px 24px rgba(99,102,241,.08); }
+  .stat-glow-amber { box-shadow: 0 0 0 1px rgba(245,158,11,.2), 0 4px 24px rgba(245,158,11,.08); }
+  .stat-glow-rose  { box-shadow: 0 0 0 1px rgba(244,63,94,.2),  0 4px 24px rgba(244,63,94,.08); }
+
+  /* Badge */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border-radius: 9999px;
+    font-size: .65rem;
+    font-weight: 600;
+    padding: 2px 8px;
+    letter-spacing: .01em;
+  }
+
+  /* Camera card */
+  .cam-card {
+    border-radius: 12px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    transition: transform .15s, box-shadow .15s;
+    position: relative;
+  }
+  .cam-card:hover { transform: translateY(-1px); }
+  .cam-card.online  { background: rgba(16,185,129,.06); border: 1px solid rgba(16,185,129,.2); }
+  .cam-card.offline { background: rgba(239,68,68,.06);  border: 1px solid rgba(239,68,68,.18); }
+  .cam-card.excluded{ background: rgba(100,116,139,.04); border: 1px solid rgba(100,116,139,.15); opacity: .45; }
+
+  /* Status dot */
+  .dot-online  { width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 6px #10b981; }
+  .dot-offline { width:8px;height:8px;border-radius:50%;background:#ef4444;box-shadow:0 0 6px #ef444480; animation: pulse-r 1.6s infinite; }
+  @keyframes pulse-r {
+    0%,100% { box-shadow: 0 0 0 0 rgba(239,68,68,.5); }
+    50%      { box-shadow: 0 0 0 6px rgba(239,68,68,0); }
+  }
+
+  /* Router badge pulse */
+  .router-offline { animation: pulse-r 1.6s infinite; }
+
+  /* Filter pill */
+  .pill {
+    padding: 3px 12px;
+    border-radius: 9999px;
+    font-size: .72rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all .15s;
+    border: 1px solid transparent;
+  }
+  .pill-active   { background: rgba(99,102,241,.3); border-color: rgba(99,102,241,.5); color: #a5b4fc; }
+  .pill-inactive { background: rgba(255,255,255,.04); border-color: rgba(255,255,255,.06); color: #64748b; }
+  .pill-inactive:hover { background: rgba(255,255,255,.08); color: #94a3b8; }
+  .pill-green-active  { background: rgba(16,185,129,.2); border-color: rgba(16,185,129,.4); color: #6ee7b7; }
+  .pill-red-active    { background: rgba(239,68,68,.2);  border-color: rgba(239,68,68,.4);  color: #fca5a5; }
+
+  /* Input */
+  input[type=text], select {
+    background: rgba(255,255,255,.05);
+    border: 1px solid rgba(255,255,255,.1);
+    border-radius: 10px;
+    color: #e2e8f0;
+    padding: 6px 12px;
+    font-size: .82rem;
+    outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  input[type=text]:focus, select:focus {
+    border-color: rgba(99,102,241,.6);
+    box-shadow: 0 0 0 3px rgba(99,102,241,.15);
+  }
+
+  /* Branch card */
+  .branch-card {
+    background: rgba(255,255,255,.03);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255,255,255,.07);
+    border-radius: 16px;
+    overflow: hidden;
+    transition: border-color .2s;
+  }
+  .branch-card.has-issues { border-color: rgba(239,68,68,.2); }
+  .branch-card:hover { border-color: rgba(255,255,255,.12); }
+
+  [x-cloak] { display: none !important; }
+
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.1); border-radius: 2px; }
+
+  /* Gradient text */
+  .gradient-text {
+    background: linear-gradient(135deg, #818cf8 0%, #a78bfa 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  /* Stream modal */
+  .modal-glass {
+    background: rgba(6,11,24,.9);
+    backdrop-filter: blur(24px);
+    border: 1px solid rgba(255,255,255,.1);
+    border-radius: 20px;
+    overflow: hidden;
+  }
+</style>
+</head>
+<body class="text-slate-100 min-h-screen">
+
+<!-- ── Header ─────────────────────────────────────────────── -->
+<header style="background:rgba(6,11,24,.8);backdrop-filter:blur(20px);border-bottom:1px solid rgba(255,255,255,.06)"
+        class="sticky top-0 z-20 px-6 py-3 flex items-center gap-4 flex-wrap">
+
+  <div class="flex items-center gap-2.5 mr-2 flex-shrink-0">
+    <div style="width:32px;height:32px;background:linear-gradient(135deg,#6366f1,#8b5cf6);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:16px">📹</div>
+    <span class="font-bold text-base gradient-text whitespace-nowrap">NVR Monitor</span>
+  </div>
+
+  <nav class="flex items-center gap-1 flex-wrap text-sm flex-1">
+    <a href="/" style="background:rgba(99,102,241,.2);border:1px solid rgba(99,102,241,.4);color:#a5b4fc"
+       class="px-3 py-1.5 rounded-lg font-medium text-xs">← Дашборд</a>
+    {% for href, label in [('/admin/branches','Филиалы'),('/admin/nvrs','Регистраторы'),('/admin/cameras','Камеры'),('/admin/routers','Роутеры')] %}
+    <a href="{{ href }}"
+       style="color:#64748b;border-radius:8px;padding:6px 12px;font-size:.75rem;transition:all .15s"
+       onmouseover="this.style.background='rgba(255,255,255,.06)';this.style.color='#e2e8f0'"
+       onmouseout="this.style.background='';this.style.color='#64748b'">{{ label }}</a>
+    {% endfor %}
+  </nav>
+
+  <div class="flex items-center gap-2">
+    <span class="text-slate-500 text-xs hidden sm:block">{{ request.state.user.username }}</span>
+    {% if request.state.user.role == 'admin' %}
+    <span class="badge" style="background:rgba(99,102,241,.2);border:1px solid rgba(99,102,241,.3);color:#a5b4fc">Админ</span>
+    {% else %}
+    <span class="badge" style="background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);color:#64748b">Просмотр</span>
+    {% endif %}
+    <a href="/logout" style="color:#64748b;font-size:.75rem;padding:5px 10px;border-radius:8px;transition:all .15s"
+       onmouseover="this.style.background='rgba(255,255,255,.06)';this.style.color='#e2e8f0'"
+       onmouseout="this.style.background='';this.style.color='#64748b'">Выйти</a>
+  </div>
+
+  {% if request.state.user.role == 'admin' %}
+  <button x-data="pollBtn()" @click="poll()"
+          :disabled="loading"
+          style="border:1px solid rgba(255,255,255,.1);border-radius:10px;font-size:.75rem;padding:6px 16px;min-width:110px;transition:all .2s"
+          :style="loading ? 'background:rgba(255,255,255,.02);color:#475569;cursor:not-allowed' : 'background:rgba(255,255,255,.06);color:#e2e8f0'"
+          class="flex items-center justify-center gap-2">
+    <svg x-show="loading" class="animate-spin w-3.5 h-3.5" fill="none" viewBox="0 0 24 24">
+      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+      <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+    </svg>
+    <span x-text="loading ? 'Опрос…' : 'Обновить'"></span>
+  </button>
+  {% endif %}
+</header>
+
+<!-- ── Main ───────────────────────────────────────────────── -->
+<main class="p-5 max-w-screen-2xl mx-auto" x-data="branchFilter()">
+
+  <!-- Stats -->
+  <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-5">
+
+    <div class="stat-card stat-glow-indigo p-4 text-center">
+      <div class="text-3xl font-bold text-white mb-1">{{ stats.cam_total }}</div>
+      <div class="text-xs text-slate-400 uppercase tracking-wider">Камер</div>
+    </div>
+
+    <button @click="camFilter = camFilter === 'allOnline' ? 'all' : 'allOnline'"
+            class="stat-card stat-glow-green p-4 text-center w-full"
+            :style="camFilter==='allOnline' ? 'border-color:rgba(16,185,129,.5);box-shadow:0 0 0 2px rgba(16,185,129,.3),0 4px 24px rgba(16,185,129,.15)' : ''">
+      <div class="text-3xl font-bold text-emerald-400 mb-1">{{ stats.cam_online }}</div>
+      <div class="text-xs text-slate-400 uppercase tracking-wider">Онлайн</div>
+    </button>
+
+    <button @click="camFilter = camFilter === 'hasOffline' ? 'all' : 'hasOffline'"
+            class="stat-card stat-glow-red p-4 text-center w-full"
+            :style="camFilter==='hasOffline' ? 'border-color:rgba(239,68,68,.5);box-shadow:0 0 0 2px rgba(239,68,68,.3),0 4px 24px rgba(239,68,68,.15)' : ''">
+      <div class="text-3xl font-bold text-red-400 mb-1">{{ stats.cam_offline }}</div>
+      <div class="text-xs text-slate-400 uppercase tracking-wider">Оффлайн</div>
+    </button>
+
+    <div class="stat-card stat-glow-indigo p-4 text-center">
+      <div class="text-3xl font-bold gradient-text mb-1">{{ stats.branches }}</div>
+      <div class="text-xs text-slate-400 uppercase tracking-wider">Филиалов</div>
+    </div>
+
+    <button @click="rtrFilter = rtrFilter === 'offline' ? 'all' : 'offline'"
+            class="stat-card stat-glow-amber p-4 text-center w-full"
+            :style="rtrFilter==='offline' ? 'border-color:rgba(245,158,11,.5);box-shadow:0 0 0 2px rgba(245,158,11,.3),0 4px 24px rgba(245,158,11,.15)' : ''">
+      <div class="text-3xl font-bold text-amber-400 mb-1">{{ stats.rtr_offline }}</div>
+      <div class="text-xs text-slate-400 uppercase tracking-wider">Роутеров оффлайн</div>
+    </button>
+
+    <button @click="camFilter = camFilter === 'noCams' ? 'all' : 'noCams'"
+            class="stat-card stat-glow-rose p-4 text-center w-full"
+            :style="camFilter==='noCams' ? 'border-color:rgba(244,63,94,.5);box-shadow:0 0 0 2px rgba(244,63,94,.3),0 4px 24px rgba(244,63,94,.15)' : ''">
+      <div class="text-3xl font-bold text-rose-400 mb-1">{{ stats.branches_no_cams }}</div>
+      <div class="text-xs text-slate-400 uppercase tracking-wider">Без камер</div>
+    </button>
+  </div>
+
+  <div class="xl:grid xl:grid-cols-3 gap-5">
+
+    <!-- ── Left: branches ──────────────────────────────────── -->
+    <div class="xl:col-span-2">
+
+      <!-- Filter bar -->
+      <div class="glass-sm px-4 py-3 mb-4">
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="flex items-center gap-2 flex-1 min-w-48">
+            <svg class="w-3.5 h-3.5 text-slate-600 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z"/>
+            </svg>
+            <input type="text" placeholder="Поиск…" x-model="search"
+                   style="background:transparent;border:none;outline:none;flex:1;font-size:.82rem;padding:0;color:#e2e8f0"
+                   class="placeholder-slate-600">
+            <button x-show="search" @click="search=''" class="text-slate-600 hover:text-slate-400 text-xs">✕</button>
+          </div>
+          <div class="flex items-center gap-1 text-xs flex-wrap">
+            <span class="text-slate-600 mr-0.5 text-xs">Роутер:</span>
+            <button @click="rtrFilter='all'"     :class="rtrFilter==='all'     ? 'pill-active' : 'pill-inactive'" class="pill">Все</button>
+            <button @click="rtrFilter='online'"  :class="rtrFilter==='online'  ? 'pill-green-active' : 'pill-inactive'" class="pill">Доступен</button>
+            <button @click="rtrFilter='offline'" :class="rtrFilter==='offline' ? 'pill-red-active' : 'pill-inactive'" class="pill">Недоступен</button>
+          </div>
+          <div class="flex items-center gap-1 text-xs flex-wrap">
+            <span class="text-slate-600 mr-0.5 text-xs">Камеры:</span>
+            <button @click="camFilter='all'"        :class="camFilter==='all'        ? 'pill-active' : 'pill-inactive'" class="pill">Все</button>
+            <button @click="camFilter='hasOffline'" :class="camFilter==='hasOffline' ? 'pill-red-active' : 'pill-inactive'" class="pill">Есть оффлайн</button>
+            <button @click="camFilter='allOnline'"  :class="camFilter==='allOnline'  ? 'pill-green-active' : 'pill-inactive'" class="pill">Все онлайн</button>
+          </div>
+          <span class="text-xs text-slate-600 ml-auto whitespace-nowrap" x-text="filteredCount + ' / ' + BRANCHES.length"></span>
+        </div>
+      </div>
+
+      <!-- Branches -->
+      <div class="space-y-2">
+        {% for branch in branches %}
+        <div :class="isVisible({{ loop.index0 }}) ? '' : 'hidden'">
+          <div class="branch-card {% if branch.has_issues %}has-issues{% endif %}"
+               x-data="{ open: {{ 'true' if branch.has_issues else 'false' }} }">
+
+            <!-- Header -->
+            <div class="flex items-center gap-3 px-4 py-3 cursor-pointer select-none"
+                 style="transition: background .15s"
+                 onmouseover="this.style.background='rgba(255,255,255,.03)'"
+                 onmouseout="this.style.background=''"
+                 @click="open=!open">
+              <div class="flex-1 min-w-0">
+                <div class="font-semibold text-sm text-white truncate">{{ branch.name }}</div>
+                <div class="text-xs text-slate-500 truncate mt-0.5">{{ branch.address }}</div>
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap justify-end">
+                {% if branch.routers %}
+                  {% for rtr in branch.routers %}
+                    {% if rtr.is_online %}
+                    <span class="badge" style="background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.25);color:#6ee7b7">
+                      {{ rtr.ip }}: {{ rtr.response_ms }}мс
+                    </span>
+                    {% else %}
+                    <span class="badge router-offline" style="background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.3);color:#fca5a5">
+                      {{ rtr.ip }} недоступен
+                    </span>
+                    {% endif %}
+                  {% endfor %}
+                {% else %}
+                <span class="badge" style="background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);color:#475569">Роутер не задан</span>
+                {% endif %}
+                <span class="badge {% if branch.cam_offline > 0 %}{% else %}{% endif %}"
+                      style="{% if branch.cam_offline > 0 %}background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.25);color:#fca5a5{% else %}background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.25);color:#6ee7b7{% endif %}">
+                  {{ branch.cam_online }}/{{ branch.cam_total }} камер
+                </span>
+                <svg class="w-4 h-4 text-slate-600 transition-transform duration-200 flex-shrink-0"
+                     :class="open ? 'rotate-180' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+                </svg>
+              </div>
+            </div>
+
+            <!-- Cameras -->
+            <div x-show="open" style="border-top:1px solid rgba(255,255,255,.06)" class="px-4 pb-4 pt-3">
+              {% if branch.cams %}
+              <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
+                {% for cam in branch.cams %}
+                <div class="cam-card {% if cam.excluded %}excluded{% elif cam.is_online %}online{% else %}offline{% endif %}">
+                  <div class="flex items-center gap-1.5">
+                    <span class="{% if cam.is_online %}dot-online{% else %}dot-offline{% endif %} flex-shrink-0"></span>
+                    <code class="text-xs text-slate-500">{{ cam.channel_id }}</code>
+                  </div>
+                  <a href="/cameras/{{ cam.id }}/stats"
+                     class="text-xs font-medium text-slate-200 leading-tight truncate block"
+                     style="transition: color .15s"
+                     onmouseover="this.style.color='#818cf8'"
+                     onmouseout="this.style.color=''"
+                     title="{{ cam.name }}">{{ cam.name }}</a>
+                  {% if not cam.is_online and cam.detect_label %}
+                  <div class="text-xs text-amber-400 truncate">{{ cam.detect_label }}</div>
+                  {% endif %}
+                  {% if cam.last_event_str %}
+                  <div class="text-xs text-slate-600 truncate">{{ cam.last_event_str }}</div>
+                  {% endif %}
+                  <div class="text-xs truncate" style="color:#374151">{{ cam.nvr_name }}</div>
+                  {% if cam.is_online %}
+                  <button data-cam-id="{{ cam.id }}" data-cam-name="{{ cam.name }}"
+                          onclick="openStreamModal(parseInt(this.dataset.camId), this.dataset.camName); event.stopPropagation()"
+                          class="mt-1 w-full flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium"
+                          style="border-radius:8px;background:rgba(99,102,241,.12);border:1px solid rgba(99,102,241,.25);color:#818cf8;transition:all .2s"
+                          onmouseover="this.style.background='rgba(99,102,241,.3)';this.style.color='#e0e7ff'"
+                          onmouseout="this.style.background='rgba(99,102,241,.12)';this.style.color='#818cf8'">
+                    <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                    Смотреть
+                  </button>
+                  {% endif %}
+                </div>
+                {% endfor %}
+              </div>
+              {% else %}
+              <div class="text-sm text-slate-600 py-2">Камеры не привязаны</div>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- ── Right: charts ───────────────────────────────────── -->
+    <div class="mt-5 xl:mt-0 space-y-4">
+      <div class="glass p-5">
+        <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-4">Статус камер</h3>
+        <div class="flex items-center justify-center" style="max-height:220px;">
+          <canvas id="doughnutChart"></canvas>
+        </div>
+      </div>
+      <div class="glass p-5">
+        <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-4">Потери / восстановления (24ч)</h3>
+        <canvas id="hourlyChart" height="200"></canvas>
+      </div>
+    </div>
+
+  </div>
+</main>
+
+<!-- ── Stream modal ────────────────────────────────────────── -->
+<div x-data="streamModal()"
+     x-show="open" x-cloak
+     class="fixed inset-0 z-50 flex items-center justify-center p-4"
+     style="background:rgba(0,0,0,.75);backdrop-filter:blur(8px)"
+     @click.self="close()"
+     @open-stream.window="start($event.detail.camId, $event.detail.camName)"
+     @keydown.escape.window="open && close()">
+  <div class="modal-glass w-full max-w-3xl shadow-2xl">
+    <div class="flex items-center justify-between px-5 py-3.5"
+         style="border-bottom:1px solid rgba(255,255,255,.08)">
+      <span class="text-white text-sm font-medium" x-text="camName + ' — live'"></span>
+      <button @click="close()"
+              style="color:#64748b;transition:color .15s;font-size:1.2rem;line-height:1"
+              onmouseover="this.style.color='#e2e8f0'"
+              onmouseout="this.style.color='#64748b'">✕</button>
+    </div>
+    <div class="relative bg-black" style="aspect-ratio:16/9">
+      <video x-ref="video" class="w-full h-full" controls muted playsinline></video>
+      <div x-show="loading"
+           class="absolute inset-0 flex flex-col items-center justify-center gap-3"
+           style="background:rgba(0,0,0,.7)">
+        <div class="w-8 h-8 border-2 border-t-transparent rounded-full animate-spin"
+             style="border-color:rgba(99,102,241,.6);border-top-color:transparent"></div>
+        <span class="text-slate-400 text-sm">Запуск потока…</span>
+      </div>
+      <div x-show="error && !loading"
+           class="absolute inset-0 flex items-center justify-center"
+           style="background:rgba(0,0,0,.8)">
+        <span class="text-red-400 text-sm" x-text="error"></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const BRANCHES = [
+  {% for branch in branches %}
+  {
+    idx: {{ loop.index0 }},
+    name: {{ branch.name | tojson }},
+    address: {{ branch.address | tojson }},
+    camTotal: {{ branch.cam_total }},
+    hasOffline: {{ 'true' if branch.cam_offline > 0 else 'false' }},
+    rtrOnline: {{ 'true' if branch.rtr_online > 0 else 'false' }},
+    rtrOffline: {{ 'true' if branch.rtr_offline > 0 else 'false' }}
+  }{% if not loop.last %},{% endif %}
+  {% endfor %}
+];
+
+function branchFilter() {
+  return {
+    search: '',
+    rtrFilter: 'all',
+    camFilter: 'all',
+    get filteredCount() {
+      return BRANCHES.filter(b => this._matches(b)).length;
+    },
+    _matches(b) {
+      const q = this.search.toLowerCase();
+      if (q && !b.name.toLowerCase().includes(q) && !b.address.toLowerCase().includes(q)) return false;
+      if (this.rtrFilter === 'online' && !b.rtrOnline) return false;
+      if (this.rtrFilter === 'offline' && !b.rtrOffline) return false;
+      if (this.camFilter === 'hasOffline' && !b.hasOffline) return false;
+      if (this.camFilter === 'allOnline' && b.hasOffline) return false;
+      if (this.camFilter === 'noCams' && b.camTotal > 0) return false;
+      return true;
+    },
+    isVisible(idx) {
+      return this._matches(BRANCHES[idx]);
+    }
+  };
+}
+
+Chart.defaults.color = '#475569';
+Chart.defaults.borderColor = 'rgba(255,255,255,.06)';
+
+new Chart(document.getElementById('doughnutChart'), {
+  type: 'doughnut',
+  data: {
+    labels: ['Онлайн', 'Оффлайн'],
+    datasets: [{
+      data: [{{ stats.cam_online }}, {{ stats.cam_offline }}],
+      backgroundColor: ['rgba(16,185,129,.8)', 'rgba(239,68,68,.8)'],
+      borderColor: ['transparent', 'transparent'],
+      borderWidth: 0,
+      hoverOffset: 4,
+    }]
+  },
+  options: {
+    responsive: true,
+    cutout: '70%',
+    plugins: {
+      legend: { position: 'bottom', labels: { color: '#64748b', font: { size: 11 }, boxWidth: 10, padding: 16 } }
+    }
+  }
+});
+
+new Chart(document.getElementById('hourlyChart'), {
+  type: 'bar',
+  data: {
+    labels: {{ hourly_labels | tojson }},
+    datasets: [
+      { label: 'Потери',          data: {{ hourly_lost | tojson }},    backgroundColor: 'rgba(239,68,68,.5)',   borderRadius: 4 },
+      { label: 'Восстановления',  data: {{ hourly_recover | tojson }}, backgroundColor: 'rgba(16,185,129,.5)', borderRadius: 4 }
+    ]
+  },
+  options: {
+    responsive: true,
+    plugins: { legend: { position: 'bottom', labels: { color: '#475569', font: { size: 10 }, boxWidth: 10, padding: 12 } } },
+    scales: {
+      x: { ticks: { color: '#374151', font: { size: 9 } }, grid: { color: 'rgba(255,255,255,.04)' } },
+      y: { ticks: { color: '#374151', font: { size: 9 } }, grid: { color: 'rgba(255,255,255,.04)' }, beginAtZero: true }
+    }
+  }
+});
+
+setTimeout(() => location.reload(), 120000);
+
+// SSE toast
+(function () {
+  const container = document.createElement('div');
+  container.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:60;display:flex;flex-direction:column-reverse;gap:8px;max-width:320px;pointer-events:none';
+  document.body.appendChild(container);
+
+  function showToast(data) {
+    if (container.children.length >= 5) container.firstElementChild?.remove();
+    const isLost = data.event === 'Video Signal Lost';
+    const el = document.createElement('div');
+    el.style.cssText = `
+      display:flex;align-items:flex-start;gap:12px;padding:12px 16px;
+      border-radius:14px;font-size:.82rem;pointer-events:auto;
+      backdrop-filter:blur(16px);
+      opacity:0;transform:translateY(8px);transition:all .3s;
+      ${isLost
+        ? 'background:rgba(127,29,29,.8);border:1px solid rgba(239,68,68,.3);color:#fecaca'
+        : 'background:rgba(6,78,59,.8);border:1px solid rgba(16,185,129,.3);color:#a7f3d0'}
+    `;
+    el.innerHTML = `
+      <span style="width:8px;height:8px;border-radius:50%;flex-shrink:0;margin-top:3px;
+        background:${isLost ? '#ef4444' : '#10b981'};
+        box-shadow:0 0 6px ${isLost ? '#ef4444' : '#10b981'}"></span>
+      <div style="flex:1;min-width:0">
+        <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${data.camera_name}</div>
+        <div style="font-size:.72rem;opacity:.7;margin-top:2px">${isLost ? 'Потеря сигнала' : 'Восстановлен'} · ${data.nvr}</div>
+      </div>
+      <button onclick="this.parentElement.remove()" style="opacity:.4;font-size:1rem;line-height:1;flex-shrink:0">✕</button>`;
+    container.appendChild(el);
+    requestAnimationFrame(() => { el.style.opacity = '1'; el.style.transform = 'translateY(0)'; });
+    setTimeout(() => {
+      el.style.opacity = '0'; el.style.transform = 'translateY(8px)';
+      el.addEventListener('transitionend', () => el.remove(), { once: true });
+    }, 6000);
+  }
+
+  function connect() {
+    const es = new EventSource('/api/events');
+    es.onmessage = (e) => { try { const d = JSON.parse(e.data); if (d.type === 'camera_status') showToast(d); } catch {} };
+    es.onerror = () => { es.close(); setTimeout(connect, 5000); };
+  }
+  connect();
+})();
+
+function pollBtn() {
+  return {
+    loading: false,
+    async poll() {
+      this.loading = true;
+      try { await fetch('/api/poll', { method: 'POST' }); } finally { location.reload(); }
+    }
+  };
+}
+
+function openStreamModal(camId, camName) {
+  window.dispatchEvent(new CustomEvent('open-stream', { detail: { camId, camName } }));
+}
+
+function streamModal() {
+  return {
+    open: false, loading: false, error: null, hls: null, heartbeatTimer: null,
+    camId: null, camName: '',
+    async start(camId, camName) {
+      if (this.camId && this.camId !== camId) await this.close();
+      this.camId = camId; this.camName = camName;
+      this.open = true; this.loading = true; this.error = null;
+      let url;
+      try {
+        const res = await fetch(`/cameras/${camId}/stream/start`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) { this.error = data.error || 'Ошибка запуска'; this.loading = false; return; }
+        url = data.url;
+      } catch { this.error = 'Нет соединения'; this.loading = false; return; }
+      this.heartbeatTimer = setInterval(() => fetch(`/cameras/${camId}/stream/heartbeat`, { method: 'POST' }), 10000);
+      const ready = await this._waitManifest(url, 25);
+      if (!this.open) return;
+      if (!ready) { this.error = 'Поток не запустился (таймаут)'; this.loading = false; clearInterval(this.heartbeatTimer); fetch(`/cameras/${camId}/stream/stop`, { method: 'POST' }); return; }
+      this._play(url);
+    },
+    async _waitManifest(url, maxSec) {
+      for (let i = 0; i < maxSec; i++) {
+        await new Promise(r => setTimeout(r, 1000));
+        if (!this.open) return false;
+        try { const r = await fetch(url, { method: 'HEAD' }); if (r.ok) return true; } catch {}
+      }
+      return false;
+    },
+    _play(url) {
+      const video = this.$refs.video;
+      if (typeof Hls !== 'undefined' && Hls.isSupported()) {
+        this.hls = new Hls(); this.hls.loadSource(url); this.hls.attachMedia(video);
+        this.hls.on(Hls.Events.MANIFEST_PARSED, () => { this.loading = false; video.play().catch(() => {}); });
+        this.hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) { this.error = 'Ошибка воспроизведения'; this.loading = false; } });
+      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = url; this.loading = false; video.play().catch(() => {});
+      } else { this.error = 'HLS не поддерживается'; this.loading = false; }
+    },
+    async close() {
+      this.open = false; this.loading = false; this.error = null;
+      clearInterval(this.heartbeatTimer); this.heartbeatTimer = null;
+      if (this.hls) { this.hls.destroy(); this.hls = null; }
+      if (this.$refs.video) this.$refs.video.src = '';
+      if (this.camId) fetch(`/cameras/${this.camId}/stream/stop`, { method: 'POST' });
+      this.camId = null;
+    }
+  };
+}
+</script>
+</body>
+</html>

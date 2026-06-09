@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+jinja2
+python-multipart
+requests
+psycopg2-binary
+redis>=4.6.0
+celery[redis]
+bcrypt
+openpyxl

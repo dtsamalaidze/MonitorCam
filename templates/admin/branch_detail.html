@@ -1,0 +1,206 @@
+{% extends "admin/layout.html" %}
+{% block title %}{{ br.name }}{% endblock %}
+{% block content %}
+<div x-data="{ editMeta: false, camSearch: '', camNvr: '', rtrSearch: '' }" class="max-w-6xl mx-auto">
+
+  <!-- Breadcrumb + header -->
+  <div class="flex items-start justify-between mb-6 gap-4 flex-wrap">
+    <div>
+      <div class="text-slate-500 text-xs mb-1">
+        <a href="/admin/branches" class="hover:text-slate-300 transition">Филиалы</a>
+        <span class="mx-1">/</span>
+        <span class="text-slate-300">{{ br.name }}</span>
+      </div>
+      <h1 class="text-2xl font-bold text-white">{{ br.name }}</h1>
+      <p class="text-slate-400 text-sm mt-0.5">{{ br.address or 'Адрес не указан' }}</p>
+    </div>
+    {% if request.state.user.role == 'admin' %}
+    <button @click="editMeta=!editMeta" class="btn btn-ghost flex-shrink-0">✏ Изменить</button>
+    {% endif %}
+  </div>
+
+  <!-- Edit name/address -->
+  {% if request.state.user.role == 'admin' %}
+  <div x-show="editMeta" x-cloak class="card p-4 mb-6">
+    <form method="post" action="/admin/branches/{{ br.id }}/edit" class="flex flex-wrap gap-3 items-end">
+      <div class="flex-1 min-w-40">
+        <label class="text-slate-400 text-xs mb-1 block">Название *</label>
+        <input type="text" name="name" value="{{ br.name }}" required>
+      </div>
+      <div class="flex-1 min-w-64">
+        <label class="text-slate-400 text-xs mb-1 block">Адрес</label>
+        <input type="text" name="address" value="{{ br.address or '' }}">
+      </div>
+      <div class="flex gap-2">
+        <button type="submit" class="btn btn-primary">Сохранить</button>
+        <button type="button" @click="editMeta=false" class="btn btn-ghost">Отмена</button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+  <!-- ── ROUTERS ─────────────────────────────────────────────────── -->
+  <div class="card p-5 mb-6">
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-base font-semibold text-white">Роутеры</h2>
+      {% set checked_rtrs = rtrs | selectattr('checked') | list %}
+      <span class="text-slate-500 text-xs">Привязано: {{ checked_rtrs|length }} / {{ rtrs|length }}</span>
+    </div>
+
+    {% if rtrs %}
+    <form method="post" action="/admin/branches/{{ br.id }}/routers/save">
+
+      <!-- Search -->
+      <div class="flex items-center gap-2 mb-3">
+        <input x-model="rtrSearch" type="text" placeholder="Поиск по IP или описанию…"
+               class="flex-1 text-xs" style="max-width:320px">
+        <button x-show="rtrSearch" @click="rtrSearch=''" type="button" class="text-slate-500 hover:text-slate-300 text-xs">✕</button>
+      </div>
+
+      <div class="border border-slate-700 rounded-lg overflow-hidden mb-4">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="text-slate-500 text-xs border-b border-slate-700 bg-slate-800/40">
+              <th class="p-3 w-10">
+                <input type="checkbox" id="rtrAll" onchange="toggleGroup('rtr-check',this.checked)"
+                       class="w-4 h-4" style="width:16px">
+              </th>
+              <th class="text-left p-3">Статус</th>
+              <th class="text-left p-3">IP</th>
+              <th class="text-left p-3">Описание</th>
+              <th class="text-left p-3 w-24">Пинг</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800">
+            {% for r in rtrs %}
+            <tr class="hover:bg-slate-800/30 transition"
+                x-show="!rtrSearch || {{ (r.ip ~ ' ' ~ r.description)|tojson }}.toLowerCase().includes(rtrSearch.toLowerCase())">
+              <td class="p-3">
+                <input type="checkbox" name="router_ids" value="{{ r.id }}"
+                       {% if r.checked %}checked{% endif %}
+                       class="rtr-check w-4 h-4" style="width:16px">
+              </td>
+              <td class="p-3">
+                {% if r.is_online is none %}<span class="w-2.5 h-2.5 rounded-full bg-slate-500 inline-block"></span>
+                {% elif r.is_online %}<span class="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block"></span>
+                {% else %}<span class="w-2.5 h-2.5 rounded-full bg-red-500 inline-block"></span>{% endif %}
+              </td>
+              <td class="p-3 font-mono text-xs text-slate-200">{{ r.ip }}</td>
+              <td class="p-3 text-slate-400 text-xs">{{ r.description or '—' }}</td>
+              <td class="p-3 text-xs
+                {% if r.is_online %}text-emerald-400
+                {% elif r.is_online is not none %}text-red-400
+                {% else %}text-slate-500{% endif %}">
+                {% if r.is_online is none %}—
+                {% elif r.is_online %}{{ r.response_ms }}мс
+                {% else %}Недоступен{% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      {% if request.state.user.role == 'admin' %}
+      <div class="flex items-center gap-3">
+        <button type="submit" class="btn btn-primary">Сохранить роутеры</button>
+        <span class="text-slate-500 text-xs">Снятая галочка — отвязывает роутер от этого филиала</span>
+      </div>
+      {% endif %}
+    </form>
+    {% else %}
+    <p class="text-slate-500 text-sm">Нет доступных роутеров.
+      <a href="/admin/routers" class="text-indigo-400 hover:underline">Добавить роутер →</a>
+    </p>
+    {% endif %}
+  </div>
+
+  <!-- ── CAMERAS ────────────────────────────────────────────────── -->
+  <div class="card p-5">
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-base font-semibold text-white">Камеры</h2>
+      {% set checked_cams = cams | selectattr('checked') | list %}
+      <span class="text-slate-500 text-xs">Привязано: {{ checked_cams|length }} / {{ cams|length }}</span>
+    </div>
+
+    {% if cams %}
+    <form method="post" action="/admin/branches/{{ br.id }}/cameras/save">
+
+      <!-- Filters -->
+      <div class="flex flex-wrap items-center gap-3 mb-3">
+        <input x-model="camSearch" type="text" placeholder="Поиск по названию или каналу…"
+               class="flex-1 min-w-40 text-xs" style="max-width:280px">
+        <button x-show="camSearch" @click="camSearch=''" type="button" class="text-slate-500 hover:text-slate-300 text-xs">✕</button>
+        <div class="flex items-center gap-1 text-xs flex-wrap">
+          <span class="text-slate-500">NVR:</span>
+          <button type="button" @click="camNvr=''" :class="camNvr==='' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">Все</button>
+          {% for n in nvrs %}
+          <button type="button" @click="camNvr={{ n|tojson }}" :class="camNvr==={{ n|tojson }} ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'" class="px-2.5 py-1 rounded-full transition">{{ n }}</button>
+          {% endfor %}
+        </div>
+        <label class="flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer ml-auto">
+          <input type="checkbox" id="camAll" onchange="toggleGroup('cam-check',this.checked)" class="w-4 h-4" style="width:16px">
+          Выбрать все видимые
+        </label>
+      </div>
+
+      <div class="border border-slate-700 rounded-lg overflow-hidden mb-4">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="text-slate-500 text-xs border-b border-slate-700 bg-slate-800/40">
+              <th class="p-3 w-10"></th>
+              <th class="p-3 w-8"></th>
+              <th class="text-left p-3">Название</th>
+              <th class="text-left p-3">Канал</th>
+              <th class="text-left p-3">NVR</th>
+              <th class="text-left p-3">IP роутера</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800">
+            {% for c in cams %}
+            <tr class="hover:bg-slate-800/30 transition"
+                x-show="
+                  (!camNvr || camNvr === {{ c.nvr_name|tojson }}) &&
+                  (!camSearch || {{ (c.name ~ ' ' ~ c.channel_id)|tojson }}.toLowerCase().includes(camSearch.toLowerCase()))
+                ">
+              <td class="p-3">
+                <input type="checkbox" name="camera_ids" value="{{ c.id }}"
+                       {% if c.checked %}checked{% endif %}
+                       class="cam-check w-4 h-4" style="width:16px">
+              </td>
+              <td class="p-3">
+                <span class="w-2 h-2 rounded-full inline-block {% if c.is_online %}bg-emerald-400{% else %}bg-red-500{% endif %}"></span>
+              </td>
+              <td class="p-3 text-white text-xs">{{ c.name }}</td>
+              <td class="p-3 font-mono text-xs text-slate-400">{{ c.channel_id }}</td>
+              <td class="p-3 text-slate-400 text-xs">{{ c.nvr_name }}</td>
+              <td class="p-3 font-mono text-xs text-slate-600">{{ c.router_ip or '—' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      {% if request.state.user.role == 'admin' %}
+      <div class="flex items-center gap-3">
+        <button type="submit" class="btn btn-primary">Сохранить камеры</button>
+        <span class="text-slate-500 text-xs">Снятая галочка — отвязывает камеру от этого филиала</span>
+      </div>
+      {% endif %}
+    </form>
+    {% else %}
+    <p class="text-slate-500 text-sm">Нет доступных камер (все привязаны к другим филиалам).</p>
+    {% endif %}
+  </div>
+
+</div>
+
+<script>
+function toggleGroup(cls, checked) {
+  document.querySelectorAll('.' + cls).forEach(cb => {
+    const row = cb.closest('tr');
+    if (row && row.style.display !== 'none') cb.checked = checked;
+  });
+}
+</script>
+{% endblock %}
