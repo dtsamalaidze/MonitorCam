@@ -43,7 +43,8 @@ def get_session(token: str) -> dict | None:
     try:
         data = cache._r().get(f"session:{token}")
         return json.loads(data) if data else None
-    except Exception:
+    except Exception as e:
+        log.warning("get_session error: %s", e)
         return None
 
 

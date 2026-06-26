@@ -6,10 +6,29 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from datetime import datetime
 
+import ssl
+
+import urllib3
 import requests
+from requests.adapters import HTTPAdapter
 from requests.auth import HTTPDigestAuth
 
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+
+class _LegacySSLAdapter(HTTPAdapter):
+    """Accepts old TLS (1.0/1.1) and ignores UNEXPECTED_EOF common on old NVR firmware."""
+    def init_poolmanager(self, *args, **kwargs):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        ctx.options |= getattr(ssl, "OP_IGNORE_UNEXPECTED_EOF", 0)
+        ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
+        kwargs["ssl_context"] = ctx
+        super().init_poolmanager(*args, **kwargs)
+
 import cache
+from config import utcnow
 from database import SessionLocal, NVRDevice, Camera, Event
 
 log = logging.getLogger("nvr_poller")
@@ -27,11 +46,20 @@ DETECT_LABELS = {
 
 
 def _url(nvr: NVRDevice, path: str) -> str:
-    return f"http://{nvr.host}:{nvr.port}{path}"
+    scheme = "https" if nvr.use_https else "http"
+    return f"{scheme}://{nvr.host}:{nvr.port}{path}"
 
 
 def _get(nvr: NVRDevice, path: str, timeout: int = 10) -> ET.Element:
-    resp = requests.get(_url(nvr, path), auth=HTTPDigestAuth(nvr.user, nvr.password), timeout=timeout)
+    session = requests.Session()
+    if nvr.use_https:
+        session.mount("https://", _LegacySSLAdapter())
+    resp = session.get(
+        _url(nvr, path),
+        auth=HTTPDigestAuth(nvr.user, nvr.password),
+        timeout=timeout,
+        verify=False,
+    )
     resp.raise_for_status()
     return ET.fromstring(resp.content)
 
@@ -96,7 +124,7 @@ def _poll_one(nvr: NVRDevice):
         return
     info_map = _fetch_channel_info(nvr)
 
-    now = datetime.utcnow()
+    now = utcnow()
     db  = SessionLocal()
     try:
         db.merge(nvr)

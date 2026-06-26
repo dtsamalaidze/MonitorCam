@@ -6,6 +6,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 
+from config import utcnow
 from database import SessionLocal, Router, RouterPingLog
 
 log = logging.getLogger("branch_poller")
@@ -23,7 +24,7 @@ def check_branches():
             futures = {pool.submit(_ping, r.ip): r.id for r in routers}
             for f in as_completed(futures):
                 results[futures[f]] = f.result()
-        now = datetime.utcnow()
+        now = utcnow()
         logs = []
         for router in routers:
             r = results.get(router.id, {})
@@ -49,11 +50,11 @@ def check_branches():
 
 def _ping(ip: str) -> dict:
     try:
-        t0  = datetime.utcnow()
+        t0  = utcnow()
         cmd = ["ping", "-n", "1", "-w", "3000", ip] if sys.platform == "win32" \
               else ["ping", "-c", "1", "-W", "3", ip]
         rc  = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5).returncode
-        ms  = int((datetime.utcnow() - t0).total_seconds() * 1000)
+        ms  = int((utcnow() - t0).total_seconds() * 1000)
         return {"online": rc == 0, "ms": ms if rc == 0 else None}
     except Exception:
         return {"online": False, "ms": None}

@@ -3,13 +3,18 @@
 import logging
 from celery import Celery
 from celery.schedules import crontab
-from config import REDIS_URL
+from celery_once import QueueOnce
+from config import REDIS_URL, MSK_OFFSET, utcnow
 
 log = logging.getLogger("tasks")
 
 app = Celery("monitorcam", broker=REDIS_URL, backend=REDIS_URL)
 app.conf.broker_connection_retry_on_startup = True
 app.conf.timezone = "Europe/Moscow"
+app.conf.ONCE = {
+    "backend": "celery_once.backends.Redis",
+    "settings": {"url": REDIS_URL, "default_timeout": 60 * 60},
+}
 app.conf.beat_schedule = {
     "poll-nvr": {
         "task": "tasks.poll_nvr_task",
@@ -30,7 +35,7 @@ app.conf.beat_schedule = {
 }
 
 
-@app.task(name="tasks.poll_nvr_task")
+@app.task(name="tasks.poll_nvr_task", base=QueueOnce, once={"graceful": True})
 def poll_nvr_task():
     from nvr_poller import poll_nvr
     import cache
@@ -38,7 +43,7 @@ def poll_nvr_task():
     cache.delete("dashboard_data")
 
 
-@app.task(name="tasks.check_branches_task")
+@app.task(name="tasks.check_branches_task", base=QueueOnce, once={"graceful": True})
 def check_branches_task():
     from branch_poller import check_branches
     import cache
@@ -48,7 +53,7 @@ def check_branches_task():
 
 @app.task(name="tasks.auto_trim_task")
 def auto_trim_task():
-    from datetime import datetime, timedelta
+    from datetime import timedelta, datetime
     from sqlalchemy import text
     from database import SessionLocal, get_config, set_config
 
@@ -57,8 +62,8 @@ def auto_trim_task():
         run_hour = int(get_config("autotrim_hour", "3"))
     except ValueError:
         run_hour = 3
-    now_utc  = datetime.utcnow()
-    now_msk  = now_utc + timedelta(hours=3)
+    now_utc = utcnow()
+    now_msk = now_utc + MSK_OFFSET
     if now_msk.hour != run_hour:
         return  # not the right hour
 
@@ -73,33 +78,30 @@ def auto_trim_task():
             pass
 
     results: dict[str, int] = {}
-    db = SessionLocal()
     try:
-        if get_config("autotrim_pings_enabled", "0") == "1":
-            days   = int(get_config("autotrim_pings_days", "30"))
-            cutoff = now_utc - timedelta(days=days)
-            r = db.execute(
-                text("DELETE FROM router_ping_log WHERE checked_at < :c"),
-                {"c": cutoff},
-            )
-            results["pings"] = r.rowcount
+        with SessionLocal() as db:
+            if get_config("autotrim_pings_enabled", "0") == "1":
+                days   = int(get_config("autotrim_pings_days", "30"))
+                cutoff = now_utc - timedelta(days=days)
+                r = db.execute(
+                    text("DELETE FROM router_ping_log WHERE checked_at < :c"),
+                    {"c": cutoff},
+                )
+                results["pings"] = r.rowcount
 
-        if get_config("autotrim_events_enabled", "0") == "1":
-            days   = int(get_config("autotrim_events_days", "365"))
-            cutoff = now_utc - timedelta(days=days)
-            r = db.execute(
-                text("DELETE FROM events WHERE event_time < :c"),
-                {"c": cutoff},
-            )
-            results["events"] = r.rowcount
+            if get_config("autotrim_events_enabled", "0") == "1":
+                days   = int(get_config("autotrim_events_days", "365"))
+                cutoff = now_utc - timedelta(days=days)
+                r = db.execute(
+                    text("DELETE FROM events WHERE event_time < :c"),
+                    {"c": cutoff},
+                )
+                results["events"] = r.rowcount
 
-        db.commit()
+            db.commit()
     except Exception:
-        db.rollback()
         log.exception("auto_trim_task failed")
         raise
-    finally:
-        db.close()
     result_str = ", ".join(f"{k}: {v}" for k, v in results.items()) or "ничего не удалено"
     set_config("autotrim_last_run", now_utc.isoformat(timespec="seconds"))
     set_config("autotrim_last_result", result_str)
@@ -108,7 +110,7 @@ def auto_trim_task():
 
 @app.task(name="tasks.send_scheduled_report_task")
 def send_scheduled_report_task():
-    from datetime import datetime, timedelta
+    from datetime import timedelta, datetime
     from database import get_config, set_config
 
     if get_config("notify_schedule_enabled", "0") != "1":
@@ -126,8 +128,8 @@ def send_scheduled_report_task():
     interval = 24 // times_per_day
     scheduled_hours = [(start_hour + i * interval) % 24 for i in range(times_per_day)]
 
-    now_utc = datetime.utcnow()
-    now_msk = now_utc + timedelta(hours=3)
+    now_utc = utcnow()
+    now_msk = now_utc + MSK_OFFSET
     if now_msk.hour not in scheduled_hours:
         return
 

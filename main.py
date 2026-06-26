@@ -24,8 +24,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from auth import AuthMiddleware, create_session, delete_session, get_session, \
-    hash_password, verify_password, SESSION_COOKIE
-from config import REDIS_URL, DATABASE_URL
+    hash_password, verify_password, SESSION_COOKIE, SESSION_TTL
+from config import REDIS_URL, DATABASE_URL, MSK_OFFSET, utcnow
 from database import init_db, SessionLocal, engine, Branch, BranchContact, NVRDevice, Router, Camera, Event, User, RouterPingLog, AppConfig, get_config, set_config
 from nvr_poller import poll_nvr, EVENT_LOST, EVENT_RECOVER, DETECT_LABELS
 from branch_poller import check_branches
@@ -35,11 +35,9 @@ logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s  %(levelname)-7s  %(name)s  %(message)s")
 log = logging.getLogger("main")
 
-NVR_POLL_INTERVAL     = 60   # kept for reference; scheduling handled by Celery beat
-ROUTER_CHECK_INTERVAL = 120
-
 STREAM_DIR          = Path("/tmp/nvr_streams")
 STREAM_IDLE_TIMEOUT = 30  # seconds; stream killed if no heartbeat
+_CHANNEL_SEC        = "SEC"
 
 
 class StreamManager:
@@ -56,24 +54,51 @@ class StreamManager:
                 return f"/streams/{cam_id}/index.m3u8"
             out_dir = STREAM_DIR / str(cam_id)
             out_dir.mkdir(parents=True, exist_ok=True)
+            log_path = out_dir / "ffmpeg.log"
+            stderr_f = open(log_path, "wb")
             proc = subprocess.Popen(
                 [
                     "ffmpeg", "-y",
                     "-rtsp_transport", "tcp",
                     "-i", rtsp_url,
                     "-c:v", "copy", "-an",
-                    "-hls_time", "2",
+                    "-hls_time", "1",
                     "-hls_list_size", "5",
                     "-hls_flags", "delete_segments+omit_endlist",
                     "-f", "hls",
                     str(out_dir / "index.m3u8"),
                 ],
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stderr=stderr_f,
             )
-            self._streams[cam_id] = {"proc": proc, "last_seen": time.time(), "dir": out_dir}
+            self._streams[cam_id] = {
+                "proc": proc, "last_seen": time.time(),
+                "dir": out_dir, "stderr_f": stderr_f, "log_path": log_path,
+            }
             log.info("Stream started cam=%s pid=%s", cam_id, proc.pid)
             return f"/streams/{cam_id}/index.m3u8"
+
+    def check_alive(self, cam_id: int) -> tuple[bool, str]:
+        """Returns (alive, error_msg_if_dead)."""
+        with self._lock:
+            s = self._streams.get(cam_id)
+            if not s:
+                return False, "поток не найден"
+            if s["proc"].poll() is None:
+                return True, ""
+            err = ""
+            try:
+                s["stderr_f"].flush()
+                text = s["log_path"].read_bytes().decode(errors="replace")
+                for line in reversed(text.splitlines()):
+                    line = line.strip()
+                    if line and not line.startswith("frame=") and "Last message" not in line:
+                        err = line[-200:]
+                        break
+            except Exception:
+                pass
+            self._kill(cam_id)
+            return False, err or "ffmpeg завершился с ошибкой"
 
     def heartbeat(self, cam_id: int):
         with self._lock:
@@ -98,6 +123,10 @@ class StreamManager:
             s["proc"].wait(timeout=3)
         except Exception:
             pass
+        try:
+            s["stderr_f"].close()
+        except Exception:
+            pass
         shutil.rmtree(s["dir"], ignore_errors=True)
         log.info("Stream stopped cam=%s", cam_id)
 
@@ -119,26 +148,25 @@ stream_mgr = StreamManager()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
-    db = SessionLocal()
-    seed(db)
-    # Create initial admin on first run only
-    if db.query(User).count() == 0:
-        import os as _os, secrets as _sec, string as _str
-        admin_u = _os.environ.get("ADMIN_USERNAME", "admin")
-        admin_p = _os.environ.get("ADMIN_PASSWORD") or \
-            "".join(_sec.choice(_str.ascii_letters + _str.digits) for _ in range(16))
-        db.add(User(username=admin_u, password=hash_password(admin_p), role="admin"))
-        db.commit()
-        log.info("Initial admin account created")
-        print("=" * 60, file=sys.stderr)
-        print(f"Initial admin: login={admin_u}  password={admin_p}", file=sys.stderr)
-        print("Change the password in /admin/users after first login!", file=sys.stderr)
-        print("=" * 60, file=sys.stderr)
-    db.close()
+    with SessionLocal() as db:
+        seed(db)
+        if db.query(User).count() == 0:
+            import os as _os, secrets as _sec, string as _str
+            admin_u = _os.environ.get("ADMIN_USERNAME", "admin")
+            admin_p = _os.environ.get("ADMIN_PASSWORD") or \
+                "".join(_sec.choice(_str.ascii_letters + _str.digits) for _ in range(16))
+            db.add(User(username=admin_u, password=hash_password(admin_p), role="admin"))
+            db.commit()
+            log.info("Initial admin account created")
+            print("=" * 60, file=sys.stderr)
+            print(f"Initial admin: login={admin_u}  password={admin_p}", file=sys.stderr)
+            print("Change the password in /admin/users after first login!", file=sys.stderr)
+            print("=" * 60, file=sys.stderr)
 
-    poll_nvr()
-    threading.Thread(target=check_branches, daemon=True).start()
-    log.info("Initial polls complete")
+    from tasks import poll_nvr_task, check_branches_task
+    poll_nvr_task.delay()
+    check_branches_task.delay()
+    log.info("Initial polls queued")
     yield
     stream_mgr.shutdown()
 
@@ -210,11 +238,8 @@ def login_page(request: Request):
 
 @app.post("/login")
 def login(request: Request, username: str = Form(...), password: str = Form(...)):
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         user = db.query(User).filter_by(username=username).first()
-    finally:
-        db.close()
     if not user or not verify_password(password, user.password):
         return templates.TemplateResponse(
             request, "login.html",
@@ -223,7 +248,7 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
         )
     token    = create_session(user.id, user.username, user.role)
     response = RedirectResponse("/", status_code=303)
-    response.set_cookie(SESSION_COOKIE, token, httponly=True, max_age=86400, samesite="lax")
+    response.set_cookie(SESSION_COOKIE, token, httponly=True, max_age=SESSION_TTL, samesite="lax")
     return response
 
 
@@ -243,12 +268,9 @@ def logout(request: Request):
 def admin_users(request: Request):
     if not _is_admin(request):
         return RedirectResponse("/", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         users = db.query(User).order_by(User.username).all()
         rows = [{"id": u.id, "username": u.username, "role": u.role} for u in users]
-    finally:
-        db.close()
     return templates.TemplateResponse(request, "admin/users.html", {"users": rows})
 
 
@@ -257,13 +279,10 @@ def add_user(request: Request, username: str = Form(...),
              password: str = Form(...), role: str = Form(default="viewer")):
     if not _is_admin(request):
         return RedirectResponse("/admin/users", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         if not db.query(User).filter_by(username=username.strip()).first():
             db.add(User(username=username.strip(), password=hash_password(password), role=role))
             db.commit()
-    finally:
-        db.close()
     return RedirectResponse("/admin/users", status_code=303)
 
 
@@ -272,10 +291,8 @@ def edit_user(request: Request, uid: int,
               password: str = Form(default=""), role: str = Form(...)):
     if not _is_admin(request):
         return RedirectResponse("/admin/users", status_code=303)
-    # prevent self-demotion
     current_uid = getattr(request.state, "user", {}).get("user_id")
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         u = db.query(User).get(uid)
         if u:
             if password:
@@ -283,8 +300,6 @@ def edit_user(request: Request, uid: int,
             if not (u.id == current_uid and role != "admin"):
                 u.role = role
             db.commit()
-    finally:
-        db.close()
     return RedirectResponse("/admin/users", status_code=303)
 
 
@@ -295,22 +310,18 @@ def delete_user(request: Request, uid: int):
     current_uid = getattr(request.state, "user", {}).get("user_id")
     if uid == current_uid:
         return RedirectResponse("/admin/users", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         u = db.query(User).get(uid)
         if u:
             db.delete(u)
             db.commit()
-    finally:
-        db.close()
     return RedirectResponse("/admin/users", status_code=303)
 
 
 # ── Dashboard ──────────────────────────────────────────────────────────────────
 
 def _build_dashboard_data() -> dict:
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         branches_raw = db.query(Branch).order_by(Branch.name).all()
         dashboard_branches = []
         total_cams = online_cams = offline_cams = 0
@@ -351,7 +362,7 @@ def _build_dashboard_data() -> dict:
             online_cams  += un_online
             offline_cams += un_offline
 
-        since = datetime.utcnow() - timedelta(hours=24)
+        since = utcnow() - timedelta(hours=24)
         stats = {
             "cam_total":        total_cams,
             "cam_online":       online_cams,
@@ -364,8 +375,6 @@ def _build_dashboard_data() -> dict:
         }
 
         hourly_labels, hourly_lost, hourly_recover = _hourly(db, since)
-    finally:
-        db.close()
 
     return {
         "branches":       dashboard_branches,
@@ -415,8 +424,7 @@ async def sse_events(request: Request):
 
 @app.get("/admin/branches", response_class=HTMLResponse)
 def admin_branches(request: Request):
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         rows = []
         for br in db.query(Branch).order_by(Branch.name).all():
             cams = [c for c in br.cameras if not c.excluded]
@@ -434,27 +442,22 @@ def admin_branches(request: Request):
                 "rtr_online":  rtr_online,
                 "rtr_offline": rtr_offline,
             })
-    finally:
-        db.close()
     return templates.TemplateResponse(request, "admin/branches.html", {"branches": rows})
 
 
 @app.get("/admin/branches/{bid}", response_class=HTMLResponse)
 def branch_detail(bid: int, request: Request):
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         br = db.query(Branch).get(bid)
         if not br:
             return RedirectResponse("/admin/branches", status_code=303)
 
-        # Cameras: this branch's + truly unassigned (not in any other branch)
         cams = db.query(Camera).filter(
             Camera.excluded == False,
-            Camera.channel_id != "SEC",
+            Camera.channel_id != _CHANNEL_SEC,
             or_(Camera.branch_id == bid, Camera.branch_id.is_(None)),
         ).order_by(Camera.nvr_id, Camera.channel_id).all()
 
-        # Routers: this branch's + truly unassigned
         rtrs = db.query(Router).filter(
             or_(Router.branch_id == bid, Router.branch_id.is_(None)),
         ).order_by(Router.ip).all()
@@ -476,35 +479,27 @@ def branch_detail(bid: int, request: Request):
             d["checked"] = r.id in assigned_rtr_ids
             rtrs_data.append(d)
 
-    finally:
-        db.close()
-
-    return templates.TemplateResponse(request, "admin/branch_detail.html", {
-        "br":   {"id": br.id, "name": br.name, "address": br.address or ""},
-        "cams": cams_data,
-        "rtrs": rtrs_data,
-        "nvrs": nvrs,
-    })
+        return templates.TemplateResponse(request, "admin/branch_detail.html", {
+            "br":   {"id": br.id, "name": br.name, "address": br.address or ""},
+            "cams": cams_data,
+            "rtrs": rtrs_data,
+            "nvrs": nvrs,
+        })
 
 
 @app.post("/admin/branches/{bid}/cameras/save")
 def save_branch_cameras(request: Request, bid: int, camera_ids: list[int] = Form(default=[])):
     if not _is_admin(request):
         return RedirectResponse(f"/admin/branches/{bid}", status_code=303)
-    db = SessionLocal()
-    try:
-        # Unassign cameras previously in this branch but not in new selection
+    with SessionLocal() as db:
         for c in db.query(Camera).filter_by(branch_id=bid).all():
             if c.id not in camera_ids:
                 c.branch_id = None
-        # Assign newly checked cameras
         for cid in camera_ids:
             c = db.query(Camera).get(cid)
             if c:
                 c.branch_id = bid
         db.commit()
-    finally:
-        db.close()
     return RedirectResponse(f"/admin/branches/{bid}", status_code=303)
 
 
@@ -512,8 +507,7 @@ def save_branch_cameras(request: Request, bid: int, camera_ids: list[int] = Form
 def save_branch_routers(request: Request, bid: int, router_ids: list[int] = Form(default=[])):
     if not _is_admin(request):
         return RedirectResponse(f"/admin/branches/{bid}", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         for r in db.query(Router).filter_by(branch_id=bid).all():
             if r.id not in router_ids:
                 r.branch_id = None
@@ -522,8 +516,6 @@ def save_branch_routers(request: Request, bid: int, router_ids: list[int] = Form
             if r:
                 r.branch_id = bid
         db.commit()
-    finally:
-        db.close()
     return RedirectResponse(f"/admin/branches/{bid}", status_code=303)
 
 
@@ -531,12 +523,9 @@ def save_branch_routers(request: Request, bid: int, router_ids: list[int] = Form
 def add_branch(request: Request, name: str = Form(...), address: str = Form(default="")):
     if not _is_admin(request):
         return RedirectResponse("/admin/branches", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         db.add(Branch(name=name.strip(), address=address.strip()))
         db.commit()
-    finally:
-        db.close()
     return RedirectResponse("/admin/branches", status_code=303)
 
 
@@ -544,15 +533,12 @@ def add_branch(request: Request, name: str = Form(...), address: str = Form(defa
 def edit_branch(request: Request, bid: int, name: str = Form(...), address: str = Form(default="")):
     if not _is_admin(request):
         return RedirectResponse("/admin/branches", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         br = db.query(Branch).get(bid)
         if br:
             br.name    = name.strip()
             br.address = address.strip()
             db.commit()
-    finally:
-        db.close()
     return RedirectResponse("/admin/branches", status_code=303)
 
 
@@ -560,14 +546,11 @@ def edit_branch(request: Request, bid: int, name: str = Form(...), address: str 
 def delete_branch(request: Request, bid: int):
     if not _is_admin(request):
         return RedirectResponse("/admin/branches", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         br = db.query(Branch).get(bid)
         if br:
             db.delete(br)
             db.commit()
-    finally:
-        db.close()
     return RedirectResponse("/admin/branches", status_code=303)
 
 
@@ -577,12 +560,9 @@ def delete_branch(request: Request, bid: int):
 def branch_contacts_list(request: Request, bid: int):
     if not getattr(request.state, "user", None):
         return JSONResponse({"error": "forbidden"}, status_code=403)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         contacts = db.query(BranchContact).filter_by(branch_id=bid).order_by(BranchContact.id).all()
         return JSONResponse([{"id": c.id, "name": c.name, "telegram": c.telegram or ""} for c in contacts])
-    finally:
-        db.close()
 
 
 @app.post("/admin/branches/{bid}/contacts")
@@ -593,8 +573,7 @@ def branch_contacts_add(request: Request, bid: int, body: dict = Body(...)):
     telegram = (body.get("telegram") or "").strip()
     if not name:
         return JSONResponse({"error": "Имя обязательно"}, status_code=422)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         br = db.get(Branch, bid)
         if not br:
             return JSONResponse({"error": "not found"}, status_code=404)
@@ -603,8 +582,6 @@ def branch_contacts_add(request: Request, bid: int, body: dict = Body(...)):
         db.commit()
         db.refresh(c)
         return JSONResponse({"id": c.id, "name": c.name, "telegram": c.telegram or ""})
-    finally:
-        db.close()
 
 
 @app.put("/admin/branches/{bid}/contacts/{cid}")
@@ -615,8 +592,7 @@ def branch_contacts_update(request: Request, bid: int, cid: int, body: dict = Bo
     telegram = (body.get("telegram") or "").strip()
     if not name:
         return JSONResponse({"error": "Имя обязательно"}, status_code=422)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         c = db.query(BranchContact).filter_by(id=cid, branch_id=bid).first()
         if not c:
             return JSONResponse({"error": "not found"}, status_code=404)
@@ -624,32 +600,26 @@ def branch_contacts_update(request: Request, bid: int, cid: int, body: dict = Bo
         c.telegram = telegram or None
         db.commit()
         return JSONResponse({"id": c.id, "name": c.name, "telegram": c.telegram or ""})
-    finally:
-        db.close()
 
 
 @app.delete("/admin/branches/{bid}/contacts/{cid}")
 def branch_contacts_delete(request: Request, bid: int, cid: int):
     if not _is_admin(request):
         return JSONResponse({"error": "forbidden"}, status_code=403)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         c = db.query(BranchContact).filter_by(id=cid, branch_id=bid).first()
         if not c:
             return JSONResponse({"error": "not found"}, status_code=404)
         db.delete(c)
         db.commit()
         return JSONResponse({"ok": True})
-    finally:
-        db.close()
 
 
 # ── Admin: NVRs ────────────────────────────────────────────────────────────────
 
 @app.get("/admin/nvrs", response_class=HTMLResponse)
 def admin_nvrs(request: Request):
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         rows = []
         for n in db.query(NVRDevice).order_by(NVRDevice.name).all():
             rows.append({
@@ -663,11 +633,10 @@ def admin_nvrs(request: Request):
                 "model":     n.model,
                 "serial":    n.serial_number or "",
                 "enabled":   n.enabled,
+                "use_https": n.use_https,
                 "last_seen_str": _fmt(n.last_seen),
                 "cam_count": db.query(Camera).filter_by(nvr_id=n.id).count(),
             })
-    finally:
-        db.close()
     return templates.TemplateResponse(request, "admin/nvrs.html", {"nvrs": rows})
 
 
@@ -675,16 +644,15 @@ def admin_nvrs(request: Request):
 def add_nvr(request: Request, name: str = Form(...), host: str = Form(...),
             port: int = Form(default=80), rtsp_port: int = Form(default=554),
             user: str = Form(default="viewer"),
-            password: str = Form(...), model: str = Form(default="hikvision_isapi")):
+            password: str = Form(...), model: str = Form(default="hikvision_isapi"),
+            use_https: str = Form(default="0")):
     if not _is_admin(request):
         return RedirectResponse("/admin/nvrs", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         db.add(NVRDevice(name=name.strip(), host=host.strip(), port=port,
-                         rtsp_port=rtsp_port, user=user.strip(), password=password, model=model))
+                         rtsp_port=rtsp_port, user=user.strip(), password=password,
+                         model=model, use_https=(use_https == "1")))
         db.commit()
-    finally:
-        db.close()
     return RedirectResponse("/admin/nvrs", status_code=303)
 
 
@@ -693,20 +661,18 @@ def edit_nvr(request: Request, nid: int, name: str = Form(...), host: str = Form
              port: int = Form(default=80), rtsp_port: int = Form(default=554),
              user: str = Form(default="viewer"),
              password: str = Form(...), model: str = Form(default="hikvision_isapi"),
-             enabled: str = Form(default="1")):
+             enabled: str = Form(default="1"), use_https: str = Form(default="0")):
     if not _is_admin(request):
         return RedirectResponse("/admin/nvrs", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         n = db.query(NVRDevice).get(nid)
         if n:
             n.name = name.strip(); n.host = host.strip(); n.port = port
             n.rtsp_port = rtsp_port
             n.user = user.strip(); n.password = password; n.model = model
             n.enabled = (enabled == "1")
+            n.use_https = (use_https == "1")
             db.commit()
-    finally:
-        db.close()
     return RedirectResponse("/admin/nvrs", status_code=303)
 
 
@@ -714,14 +680,11 @@ def edit_nvr(request: Request, nid: int, name: str = Form(...), host: str = Form
 def delete_nvr(request: Request, nid: int):
     if not _is_admin(request):
         return RedirectResponse("/admin/nvrs", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         n = db.query(NVRDevice).get(nid)
         if n:
             db.delete(n)
             db.commit()
-    finally:
-        db.close()
     return RedirectResponse("/admin/nvrs", status_code=303)
 
 
@@ -729,16 +692,13 @@ def delete_nvr(request: Request, nid: int):
 
 @app.get("/admin/cameras", response_class=HTMLResponse)
 def admin_cameras(request: Request):
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         cameras = db.query(Camera).order_by(Camera.nvr_id, Camera.channel_id).all()
         branches = db.query(Branch).order_by(Branch.name).all()
         nvrs     = db.query(NVRDevice).order_by(NVRDevice.name).all()
         cams = [_cam_dict(c) for c in cameras]
         blist = [{"id": b.id, "name": b.name} for b in branches]
         nlist = [n.name for n in nvrs]
-    finally:
-        db.close()
     return templates.TemplateResponse(request, "admin/cameras.html",
                                       {"cams": cams, "branches": blist, "nvrs": nlist})
 
@@ -747,14 +707,11 @@ def admin_cameras(request: Request):
 def set_cam_branch(request: Request, cid: int, branch_id: str = Form(default="")):
     if not _is_admin(request):
         return RedirectResponse("/admin/cameras", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         c = db.query(Camera).get(cid)
         if c:
             c.branch_id = int(branch_id) if branch_id else None
             db.commit()
-    finally:
-        db.close()
     return RedirectResponse("/admin/cameras", status_code=303)
 
 
@@ -762,14 +719,11 @@ def set_cam_branch(request: Request, cid: int, branch_id: str = Form(default="")
 def toggle_exclude(request: Request, cid: int, excluded: str = Form(default="0")):
     if not _is_admin(request):
         return RedirectResponse("/admin/cameras", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         c = db.query(Camera).get(cid)
         if c:
             c.excluded = (excluded == "1")
             db.commit()
-    finally:
-        db.close()
     return RedirectResponse("/admin/cameras", status_code=303)
 
 
@@ -782,8 +736,7 @@ def camera_stats(
     date_from: Optional[str] = QParam(default=None),
     date_to:   Optional[str] = QParam(default=None),
 ):
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         cam = db.query(Camera).get(cid)
         if not cam:
             return RedirectResponse("/admin/cameras", status_code=303)
@@ -798,7 +751,7 @@ def camera_stats(
             .all()
         )
 
-        now = datetime.utcnow()
+        now = utcnow()
 
         # ── Resolve selected period ────────────────────────────────────────
         def _parse_dt(s: str) -> datetime:
@@ -999,10 +952,7 @@ def camera_stats(
 
         nvr_name = cam.nvr.name if cam.nvr else "?"
 
-    finally:
-        db.close()
-
-    return templates.TemplateResponse(request, "camera_stats.html", {
+        return templates.TemplateResponse(request, "camera_stats.html", {
         "cam": {
             "id":           cam.id,
             "name":         cam.name,
@@ -1040,9 +990,6 @@ def camera_stats(
         "chart_data":        chart_data,
         "timeline_segments": timeline_segments,
         "timeline_mode":     timeline_mode,
-        # legacy aliases kept for chart script
-        "daily_labels":   chart_labels,
-        "daily_downtime": chart_data,
     })
 
 
@@ -1066,18 +1013,14 @@ def _fmt_duration(sec: int | None) -> str:
 
 @app.get("/admin/routers", response_class=HTMLResponse)
 def admin_routers(request: Request):
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         routers  = db.query(Router).order_by(Router.ip).all()
         branches = db.query(Branch).order_by(Branch.name).all()
-        # unique camera router_ips not yet in Router table
         cam_ips  = {c.router_ip for c in db.query(Camera.router_ip).distinct() if c.router_ip}
         rtr_ips  = {r.ip for r in routers}
         suggest  = sorted(cam_ips - rtr_ips)
         rows     = [_router_dict(r) for r in routers]
         blist    = [{"id": b.id, "name": b.name} for b in branches]
-    finally:
-        db.close()
     return templates.TemplateResponse(request, "admin/routers.html",
                                       {"routers": rows, "branches": blist, "suggest": suggest})
 
@@ -1087,13 +1030,10 @@ def add_router(request: Request, ip: str = Form(...), description: str = Form(de
                branch_id: str = Form(default="")):
     if not _is_admin(request):
         return RedirectResponse("/admin/routers", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         db.add(Router(ip=ip.strip(), description=description.strip(),
                       branch_id=int(branch_id) if branch_id else None))
         db.commit()
-    finally:
-        db.close()
     return RedirectResponse("/admin/routers", status_code=303)
 
 
@@ -1101,15 +1041,12 @@ def add_router(request: Request, ip: str = Form(...), description: str = Form(de
 def import_routers(request: Request, ips: list[str] = Form(default=[])):
     if not _is_admin(request):
         return RedirectResponse("/admin/routers", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         existing = {r.ip for r in db.query(Router).all()}
         for ip in ips:
             if ip not in existing:
                 db.add(Router(ip=ip.strip()))
         db.commit()
-    finally:
-        db.close()
     return RedirectResponse("/admin/routers", status_code=303)
 
 
@@ -1118,16 +1055,13 @@ def edit_router(request: Request, rid: int, ip: str = Form(...), description: st
                 branch_id: str = Form(default="")):
     if not _is_admin(request):
         return RedirectResponse("/admin/routers", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         r = db.query(Router).get(rid)
         if r:
             r.ip          = ip.strip()
             r.description = description.strip()
             r.branch_id   = int(branch_id) if branch_id else None
             db.commit()
-    finally:
-        db.close()
     return RedirectResponse("/admin/routers", status_code=303)
 
 
@@ -1135,14 +1069,11 @@ def edit_router(request: Request, rid: int, ip: str = Form(...), description: st
 def delete_router(request: Request, rid: int):
     if not _is_admin(request):
         return RedirectResponse("/admin/routers", status_code=303)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         r = db.query(Router).get(rid)
         if r:
             db.delete(r)
             db.commit()
-    finally:
-        db.close()
     return RedirectResponse("/admin/routers", status_code=303)
 
 
@@ -1150,11 +1081,10 @@ def delete_router(request: Request, rid: int):
 
 @app.get("/api/stats")
 def api_stats():
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         cams    = db.query(Camera).filter(Camera.excluded == False).all()
         routers = db.query(Router).filter(Router.branch_id.isnot(None)).all()
-        since   = datetime.utcnow() - timedelta(hours=24)
+        since   = utcnow() - timedelta(hours=24)
         return {
             "cameras":      len(cams),
             "online":       sum(1 for c in cams if c.is_online),
@@ -1163,8 +1093,6 @@ def api_stats():
             "rtr_online":   sum(1 for r in routers if r.is_online),
             "events_24h":   db.query(Event).filter(Event.event_time >= since).count(),
         }
-    finally:
-        db.close()
 
 
 @app.post("/api/poll")
@@ -1196,8 +1124,7 @@ def _xlsx_response(wb, filename: str):
 def export_cameras():
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         cameras = db.query(Camera).order_by(Camera.nvr_id, Camera.channel_id).all()
         branches = {b.id: b.name for b in db.query(Branch).all()}
         wb = Workbook()
@@ -1225,8 +1152,6 @@ def export_cameras():
         for col in ws.columns:
             ws.column_dimensions[col[0].column_letter].width = max(
                 len(str(c.value or "")) for c in col) + 3
-    finally:
-        db.close()
     return _xlsx_response(wb, "cameras.xlsx")
 
 
@@ -1234,8 +1159,7 @@ def export_cameras():
 def export_routers():
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         routers = db.query(Router).order_by(Router.ip).all()
         wb = Workbook()
         ws = wb.active
@@ -1259,8 +1183,6 @@ def export_routers():
         for col in ws.columns:
             ws.column_dimensions[col[0].column_letter].width = max(
                 len(str(c.value or "")) for c in col) + 3
-    finally:
-        db.close()
     return _xlsx_response(wb, "routers.xlsx")
 
 
@@ -1268,8 +1190,7 @@ def export_routers():
 def export_events():
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         events = db.query(Event).order_by(Event.event_time.desc()).limit(10000).all()
         cam_map = {c.id: c for c in db.query(Camera).all()}
         wb = Workbook()
@@ -1294,8 +1215,6 @@ def export_events():
         for col in ws.columns:
             ws.column_dimensions[col[0].column_letter].width = max(
                 len(str(c.value or "")) for c in col) + 3
-    finally:
-        db.close()
     return _xlsx_response(wb, "events.xlsx")
 
 
@@ -1308,7 +1227,7 @@ def _hourly(db, since: datetime):
     ).all()
     lost_h: dict[int, int] = defaultdict(int)
     rec_h:  dict[int, int] = defaultdict(int)
-    now = datetime.utcnow()
+    now = utcnow()
     for e in events:
         b = 23 - int((now - e.event_time).total_seconds() // 3600)
         if 0 <= b <= 23:
@@ -1356,8 +1275,7 @@ def _maintenance_exec(sql: str) -> None:
 
 def _db_tables() -> tuple[list[dict], str, str, str]:
     """Return (tables, db_size, db_version, db_name). Postgres only."""
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         rows = db.execute(text("""
             SELECT relname,
                    n_live_tup, n_dead_tup,
@@ -1375,11 +1293,9 @@ def _db_tables() -> tuple[list[dict], str, str, str]:
         )).scalar() or "—"
 
         ver_raw = db.execute(text("SELECT version()")).scalar() or ""
-        db_ver = ver_raw.split(",")[0]  # "PostgreSQL 16.x on …"
+        db_ver = ver_raw.split(",")[0]
 
         pg_name = _pg_params()["dbname"]
-    finally:
-        db.close()
     return tables, db_size, db_ver, pg_name
 
 
@@ -1441,7 +1357,7 @@ def db_backup_download(request: Request, mode: str = Form(default="plain")):
     if not _IS_PG:
         return JSONResponse({"error": "PostgreSQL only"}, status_code=400)
 
-    ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    ts = utcnow().strftime("%Y%m%d_%H%M%S")
     suffix = "_migration" if mode == "migration" else ""
     filename = f"backup_{ts}{suffix}.sql"
 
@@ -1476,7 +1392,7 @@ async def db_backup_save(request: Request, mode: str = Form(default="plain")):
     if not _IS_PG:
         return RedirectResponse("/admin/database?err=PostgreSQL+only", status_code=303)
 
-    ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    ts = utcnow().strftime("%Y%m%d_%H%M%S")
     suffix = "_migration" if mode == "migration" else ""
     filename = f"backup_{ts}{suffix}.sql"
 
@@ -1578,23 +1494,21 @@ def db_truncate(request: Request,
     if table not in ("router_ping_log", "events"):
         return RedirectResponse("/admin/database?err=invalid+table", status_code=303)
 
-    cutoff = datetime.utcnow() - timedelta(days=days)
+    cutoff = utcnow() - timedelta(days=days)
     col = "checked_at" if table == "router_ping_log" else "event_time"
 
-    db = SessionLocal()
-    try:
-        result = db.execute(
-            text(f"DELETE FROM {table} WHERE {col} < :cutoff"),
-            {"cutoff": cutoff},
-        )
-        db.commit()
-        deleted = result.rowcount
-    except Exception as exc:
-        db.rollback()
-        return RedirectResponse(
-            "/admin/database?err=" + _url_quote(str(exc)[:120]), status_code=303)
-    finally:
-        db.close()
+    with SessionLocal() as db:
+        try:
+            result = db.execute(
+                text(f"DELETE FROM {table} WHERE {col} < :cutoff"),
+                {"cutoff": cutoff},
+            )
+            db.commit()
+            deleted = result.rowcount
+        except Exception as exc:
+            db.rollback()
+            return RedirectResponse(
+                "/admin/database?err=" + _url_quote(str(exc)[:120]), status_code=303)
     return RedirectResponse(f"/admin/database?msg=truncated:{deleted}", status_code=303)
 
 
@@ -1606,7 +1520,7 @@ def _notify_cfg() -> dict:
     if last_sent:
         try:
             last_sent_fmt = (
-                datetime.fromisoformat(last_sent) + timedelta(hours=3)
+                datetime.fromisoformat(last_sent) + MSK_OFFSET
             ).strftime("%d.%m.%Y %H:%M") + " MSK"
         except ValueError:
             last_sent_fmt = last_sent
@@ -1724,7 +1638,7 @@ def admin_notifications_send(request: Request):
 
     from notifier import send_report
 
-    now_msk = datetime.utcnow() + timedelta(hours=3)
+    now_msk = utcnow() + MSK_OFFSET
     title   = f"Разовый отчёт {now_msk.strftime('%d.%m.%Y %H:%M')}"
 
     results = send_report(title)
@@ -1740,7 +1654,7 @@ def admin_notifications_send(request: Request):
             "/admin/notifications?err=" + _url_quote(errs[:200]), status_code=303
         )
 
-    set_config("notify_last_sent", datetime.utcnow().isoformat(timespec="seconds"))
+    set_config("notify_last_sent", utcnow().isoformat(timespec="seconds"))
     channels = ",".join(results.keys())
     return RedirectResponse(f"/admin/notifications?msg=sent:{channels}", status_code=303)
 
@@ -1789,20 +1703,31 @@ def db_autotrim_save(
 # ── Stream ─────────────────────────────────────────────────────────────────────
 
 @app.post("/cameras/{cid}/stream/start")
-def stream_start(cid: int):
-    db = SessionLocal()
-    try:
+async def stream_start(cid: int):
+    with SessionLocal() as db:
         cam = db.query(Camera).get(cid)
         if not cam:
             return JSONResponse({"error": "not found"}, status_code=404)
         rtsp = _rtsp_url(cam)
-    finally:
-        db.close()
     try:
         url = stream_mgr.start(cid, rtsp)
     except FileNotFoundError:
         return JSONResponse({"error": "ffmpeg не установлен на сервере"}, status_code=500)
-    return {"url": url}
+
+    manifest_path = STREAM_DIR / str(cid) / "index.m3u8"
+    if manifest_path.exists():
+        return {"url": url}
+
+    for _ in range(15):
+        await asyncio.sleep(1)
+        if manifest_path.exists():
+            return {"url": url}
+        alive, err = stream_mgr.check_alive(cid)
+        if not alive:
+            return JSONResponse({"error": f"Ошибка подключения: {err}"}, status_code=502)
+
+    stream_mgr.stop(cid)
+    return JSONResponse({"error": "Таймаут подключения к камере (15с)"}, status_code=504)
 
 
 @app.post("/cameras/{cid}/stream/heartbeat")

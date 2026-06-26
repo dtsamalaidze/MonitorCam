@@ -1,10 +1,16 @@
-from datetime import datetime
+import os
+import time
 from sqlalchemy import create_engine, Column, Integer, String, DateTime, Boolean, ForeignKey, Text
 from sqlalchemy.orm import DeclarativeBase, relationship, sessionmaker
 
-from config import DATABASE_URL
+from config import DATABASE_URL, utcnow
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_size=10, max_overflow=20)
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,
+    pool_size=int(os.getenv("DB_POOL_SIZE", "10")),
+    max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "20")),
+)
 
 SessionLocal = sessionmaker(bind=engine)
 
@@ -19,7 +25,7 @@ class Branch(Base):
     id         = Column(Integer, primary_key=True)
     name       = Column(String, nullable=False)
     address    = Column(String, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     cameras  = relationship("Camera", back_populates="branch")
     routers  = relationship("Router", back_populates="branch", cascade="all, delete-orphan")
@@ -51,6 +57,7 @@ class NVRDevice(Base):
     model         = Column(String, default="hikvision_isapi")
     serial_number = Column(String, nullable=True)
     enabled       = Column(Boolean, default=True)
+    use_https     = Column(Boolean, default=False)
     last_seen     = Column(DateTime, nullable=True)
 
     cameras = relationship("Camera", back_populates="nvr", cascade="all, delete-orphan")
@@ -107,7 +114,7 @@ class Event(Base):
     event_type  = Column(String, nullable=False)
     event_time  = Column(DateTime, nullable=False)
     raw_subject = Column(Text, nullable=True)
-    created_at  = Column(DateTime, default=datetime.utcnow)
+    created_at  = Column(DateTime, default=utcnow)
 
     camera = relationship("Camera", back_populates="events")
 
@@ -129,27 +136,31 @@ class AppConfig(Base):
     value = Column(String, nullable=True)
 
 
+_config_cache: dict[str, tuple[str, float]] = {}
+_CONFIG_TTL = 30  # seconds
+
+
 def get_config(key: str, default: str = "") -> str:
-    db = SessionLocal()
-    try:
+    now = time.monotonic()
+    cached = _config_cache.get(key)
+    if cached and now < cached[1]:
+        return cached[0]
+    with SessionLocal() as db:
         row = db.get(AppConfig, key)
-        # row.value can be None if stored as NULL — always fall back to default
-        return row.value if (row and row.value is not None) else default
-    finally:
-        db.close()
+        value = row.value if (row and row.value is not None) else default
+    _config_cache[key] = (value, now + _CONFIG_TTL)
+    return value
 
 
 def set_config(key: str, value: str) -> None:
-    db = SessionLocal()
-    try:
+    _config_cache.pop(key, None)
+    with SessionLocal() as db:
         row = db.get(AppConfig, key)
         if row:
             row.value = value
         else:
             db.add(AppConfig(key=key, value=value))
         db.commit()
-    finally:
-        db.close()
 
 
 def init_db():

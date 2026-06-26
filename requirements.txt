@@ -7,5 +7,6 @@ requests
 psycopg2-binary
 redis>=4.6.0
 celery[redis]
+celery-once
 bcrypt
 openpyxl

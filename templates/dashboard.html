@@ -455,10 +455,22 @@ const BRANCHES = [
 ];
 
 function branchFilter() {
+  const STORE = 'dashboard_filters';
+  const saved = JSON.parse(localStorage.getItem(STORE) || '{}');
   return {
-    search: '',
-    rtrFilter: 'all',
-    camFilter: 'all',
+    search:    saved.search    || '',
+    rtrFilter: saved.rtrFilter || 'all',
+    camFilter: saved.camFilter || 'all',
+    init() {
+      this.$watch('search',    v => this._save());
+      this.$watch('rtrFilter', v => this._save());
+      this.$watch('camFilter', v => this._save());
+    },
+    _save() {
+      localStorage.setItem(STORE, JSON.stringify({
+        search: this.search, rtrFilter: this.rtrFilter, camFilter: this.camFilter
+      }));
+    },
     get filteredCount() {
       return BRANCHES.filter(b => this._matches(b)).length;
     },
@@ -596,19 +608,9 @@ function streamModal() {
         if (!res.ok) { this.error = data.error || 'Ошибка запуска'; this.loading = false; return; }
         url = data.url;
       } catch { this.error = 'Нет соединения'; this.loading = false; return; }
-      this.heartbeatTimer = setInterval(() => fetch(`/cameras/${camId}/stream/heartbeat`, { method: 'POST' }), 10000);
-      const ready = await this._waitManifest(url, 25);
       if (!this.open) return;
-      if (!ready) { this.error = 'Поток не запустился (таймаут)'; this.loading = false; clearInterval(this.heartbeatTimer); fetch(`/cameras/${camId}/stream/stop`, { method: 'POST' }); return; }
+      this.heartbeatTimer = setInterval(() => fetch(`/cameras/${camId}/stream/heartbeat`, { method: 'POST' }), 10000);
       this._play(url);
-    },
-    async _waitManifest(url, maxSec) {
-      for (let i = 0; i < maxSec; i++) {
-        await new Promise(r => setTimeout(r, 1000));
-        if (!this.open) return false;
-        try { const r = await fetch(url, { method: 'HEAD' }); if (r.ok) return true; } catch {}
-      }
-      return false;
     },
     _play(url) {
       const video = this.$refs.video;

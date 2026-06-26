@@ -2,12 +2,13 @@
 
 import logging
 import smtplib
-from datetime import datetime, timedelta
+from datetime import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
 import requests
 
+from config import MSK_OFFSET, utcnow
 from database import SessionLocal, Camera, Router, get_config
 
 log = logging.getLogger("notifier")
@@ -16,7 +17,7 @@ logging.getLogger("urllib3").setLevel(logging.WARNING)
 
 
 def _now_msk() -> datetime:
-    return datetime.utcnow() + timedelta(hours=3)
+    return utcnow() + MSK_OFFSET
 
 
 # ── Report data ───────────────────────────────────────────────────────────────
